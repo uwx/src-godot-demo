@@ -410,6 +410,19 @@ function abort(what) {
   // definition for WebAssembly.RuntimeError claims it takes no arguments even
   // though it can.
   // TODO(https://github.com/google/closure-compiler/pull/3913): Remove if/when upstream closure gets fixed.
+  // See above, in the meantime, we resort to wasm code for trapping.
+  //
+  // In case abort() is called before the module is initialized, wasmExports
+  // and its exported '__trap' function is not available, in which case we throw
+  // a RuntimeError.
+  //
+  // We trap instead of throwing RuntimeError to prevent infinite-looping in
+  // Wasm EH code (because RuntimeError is considered as a foreign exception and
+  // caught by 'catch_all'), but in case throwing RuntimeError is fine because
+  // the module has not even been instantiated, even less running.
+  if (runtimeInitialized) {
+    ___trap();
+  }
   /** @suppress {checkTypes} */
   var e = new WebAssembly.RuntimeError(what);
 
@@ -580,6 +593,21 @@ function createWasm() {
 // end include: runtime_debug.js
 // === Body ===
 
+var ASM_CONSTS = {
+  15235988: ($0, $1) => { if (globalThis.webgpuDump) { globalThis.webgpuLastSpirv = Array.from(HEAPU8.subarray($0, $0 + $1)); } },  
+ 15236094: () => { return typeof navigator !== "undefined" && /firefox/i.test(navigator.userAgent || "") ? 1 : 0; },  
+ 15236193: () => { var d = Module['preinitializedWebGPUDevice']; if (d && !d._uncapturedPatched) { d.addEventListener( 'uncapturederror', function(e) { console.error('[Godot-WebGPU] uncaptured error: ' + e.error.constructor.name + ' | ' + e.error.message); }); d._uncapturedPatched = true; } if (d && d.lost && !d._lostPatched) { d.lost.then(function(info) { console.error('[Godot-WebGPU] DEVICE LOST: reason=' + info.reason + ' | ' + info.message); }); d._lostPatched = true; } },  
+ 15236657: () => { return Module['preinitializedWebGPUDevice'].features.has('float32-filterable') ? 1 : 0; },  
+ 15236749: () => { return Module['preinitializedWebGPUDevice'].features.has('float32-blendable') ? 1 : 0; },  
+ 15236840: () => { var d = Module['preinitializedWebGPUDevice']; return (d && d.features && d.features.has('texture-formats-tier1')) ? 1 : 0; },  
+ 15236967: () => { return Module['preinitializedWebGPUDevice'].features.has('texture-formats-tier2') ? 1 : 0; },  
+ 15237062: () => { return navigator.gpu.wgslLanguageFeatures.has('readonly_and_readwrite_storage_textures') ? 1 : 0; },  
+ 15237164: ($0) => { var d = Module["preinitializedWebGPUDevice"]; if (!d) { return 0; } return WebGPU["importJsDevice"](d, $0); },  
+ 15237276: () => { var info = Module["preinitializedWebGPUDevice"]["godotAdapterInfo"] || {}; var parts = []; for (var v of [info.vendor, info.description, info.architecture, info.device]) { if (v && parts.indexOf(v) === -1) parts.push(v); } if (info.isFallbackAdapter) parts.push("fallback"); return stringToNewUTF8(parts.join(" ") || "WebGPU Device"); },  
+ 15237615: () => { var vendor = (Module['preinitializedWebGPUDevice']['godotAdapterInfo'] || {}).vendor || ''; vendor = vendor.toLowerCase(); if (vendor.includes('nvidia')) return 0x10de; if (vendor.includes('amd') || vendor.startsWith('ati')) return 0x1002; if (vendor.includes('intel')) return 0x8086; if (vendor.includes('apple')) return 0x106b; if (vendor.includes('qualcomm')) return 0x5143; if (vendor.includes('arm')) return 0x13b5; return 0; },  
+ 15238050: () => { return navigator.gpu.getPreferredCanvasFormat() === 'rgba8unorm'; },  
+ 15238120: ($0) => { dispatchEvent(new CustomEvent('2dog:frame', { detail : $0 })); }
+};
 function RhpGetCurrentBrowserThreadStackTrace(pShadowStack,pOutputBuffer,allFramesAsJS) { const POINTER_SIZE = 4; const POINTER_LOG2 = 2; const WASM_FUNCTION_TEXT = "wasm-function["; const WASM_OFFSET_TEXT = "]:0x"; const isMeasurementPhase = pOutputBuffer === 0; const jsStackTrace = isMeasurementPhase ? new Error().stack : Module.RhpGetCurrentBrowserThreadStackTraceValue; let actualBufferLength = 0; let callerModuleId = ""; for (let currentIndex = 0, currentFrameEndIndex; currentIndex < jsStackTrace.length; currentIndex = currentFrameEndIndex + 1) { currentFrameEndIndex = jsStackTrace.indexOf('\n', currentIndex); if (currentFrameEndIndex < 0) currentFrameEndIndex = jsStackTrace.length; const currentFrame = jsStackTrace.slice(currentIndex, currentFrameEndIndex); let wasmFuncStartIndex = currentFrame.indexOf(WASM_FUNCTION_TEXT); if (wasmFuncStartIndex < 0 && actualBufferLength === 0) continue; if (wasmFuncStartIndex >= 0 && currentFrame.endsWith(callerModuleId, wasmFuncStartIndex) && !allFramesAsJS) { if (actualBufferLength === 0) { let idIndex = currentFrame.lastIndexOf('//', wasmFuncStartIndex); if (idIndex < 0) idIndex = 0; callerModuleId = currentFrame.slice(idIndex, wasmFuncStartIndex); } if (!isMeasurementPhase) { let wasmFunctionIndex = 0; let wasmFunctionOffset = 0; wasmFuncStartIndex += WASM_FUNCTION_TEXT.length; let wasmFuncEndIndex = currentFrame.indexOf(']', wasmFuncStartIndex); if (wasmFuncEndIndex >= 0) { wasmFunctionIndex = parseInt(currentFrame.slice(wasmFuncStartIndex, wasmFuncEndIndex), 10) + 2; if (!isNaN(wasmFunctionIndex) && currentFrame.startsWith(WASM_OFFSET_TEXT, wasmFuncEndIndex)) { wasmFunctionOffset = parseInt(currentFrame.slice(wasmFuncEndIndex + WASM_OFFSET_TEXT.length), 16); } } Module.HEAP32[pOutputBuffer >>> 2] = wasmFunctionIndex; pOutputBuffer += POINTER_SIZE; Module.HEAP32[pOutputBuffer >>> 2] = wasmFunctionOffset; pOutputBuffer += POINTER_SIZE; } actualBufferLength += 2; } else { const lengthInChunks = (2 * currentFrame.length + (POINTER_SIZE - 1)) >> POINTER_LOG2; if (!isMeasurementPhase) { Module.HEAP32[pOutputBuffer >>> 2] = -currentFrame.length; pOutputBuffer += POINTER_SIZE; for (let i = 0; i < currentFrame.length; i++) { Module.HEAP16[(pOutputBuffer >>> 1) + i] = currentFrame.charCodeAt(i); } pOutputBuffer += lengthInChunks * POINTER_SIZE; } actualBufferLength += 1 + lengthInChunks; } } Module.RhpGetCurrentBrowserThreadStackTraceValue = isMeasurementPhase ? jsStackTrace : null; return actualBufferLength; }
 function RhpInitializeStackTraceIpMap(pEntries,count) { const POINTER_SIZE = 4; for (let i = 0; i < count; i++) { const fptr = Module.HEAP32[pEntries >>> 2]; const func = wasmTable.get(fptr); let wasmFuncIndex = parseInt(func.name) + 2; if (isNaN(wasmFuncIndex)) wasmFuncIndex = 0; pEntries += POINTER_SIZE; Module.HEAP32[pEntries >>> 2] = wasmFuncIndex; pEntries += POINTER_SIZE; } }
 function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wasmTable.get(fptr); let wasmFuncIndex = parseInt(func.name) + 2; if (isNaN(wasmFuncIndex)) wasmFuncIndex = 0; return wasmFuncIndex; }
@@ -5063,6 +5091,48 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
       abort('');
     };
 
+  var readEmAsmArgsArray = [];
+  var readEmAsmArgs = (sigPtr, buf) => {
+      readEmAsmArgsArray.length = 0;
+      var ch;
+      // Most arguments are i32s, so shift the buffer pointer so it is a plain
+      // index into HEAP32.
+      while (ch = HEAPU8[sigPtr++]) {
+        // Floats are always passed as doubles, so all types except for 'i'
+        // are 8 bytes and require alignment.
+        var wide = (ch != 105);
+        wide &= (ch != 112);
+        buf += wide && (buf % 8) ? 4 : 0;
+        readEmAsmArgsArray.push(
+          // Special case for pointers under wasm64 or CAN_ADDRESS_2GB mode.
+          ch == 112 ? HEAPU32[((buf)>>2)] :
+          ch == 106 ? HEAP64[((buf)>>3)] :
+          ch == 105 ?
+            HEAP32[((buf)>>2)] :
+            HEAPF64[((buf)>>3)]
+        );
+        buf += wide ? 8 : 4;
+      }
+      return readEmAsmArgsArray;
+    };
+  var runMainThreadEmAsm = (emAsmAddr, sigPtr, argbuf, sync) => {
+      var args = readEmAsmArgs(sigPtr, argbuf);
+      return ASM_CONSTS[emAsmAddr](...args);
+    };
+  var _emscripten_asm_const_async_on_main_thread = (emAsmAddr, sigPtr, argbuf) => runMainThreadEmAsm(emAsmAddr, sigPtr, argbuf, 0);
+
+  var runEmAsmFunction = (code, sigPtr, argbuf) => {
+      var args = readEmAsmArgs(sigPtr, argbuf);
+      return ASM_CONSTS[code](...args);
+    };
+  var _emscripten_asm_const_int = (code, sigPtr, argbuf) => {
+      return runEmAsmFunction(code, sigPtr, argbuf);
+    };
+
+  var _emscripten_asm_const_ptr = (code, sigPtr, argbuf) => {
+      return runEmAsmFunction(code, sigPtr, argbuf);
+    };
+
   var handleException = (e) => {
       // Certain exception types we do not treat as errors since they are used for
       // internal control flow.
@@ -6464,6 +6534,8 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   var _emscripten_get_heap_max = () => getHeapMax();
 
 
+  var _emscripten_has_asyncify = () => 0;
+
   
   var growMemory = (size) => {
       var b = wasmMemory.buffer;
@@ -6799,6 +6871,911 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
       return success ? 0 : -5;
     };
 
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  var stringToUTF8OnStack = (str) => {
+      var size = lengthBytesUTF8(str) + 1;
+      var ret = stackAlloc(size);
+      stringToUTF8(str, ret, size);
+      return ret;
+    };
+  
+  
+  
+  var writeI53ToI64 = (ptr, num) => {
+      HEAPU32[((ptr)>>2)] = num;
+      var lower = HEAPU32[((ptr)>>2)];
+      HEAPU32[(((ptr)+(4))>>2)] = (num - lower)/4294967296;
+    };
+  
+  
+  
+  
+  var readI53FromI64 = (ptr) => {
+      return HEAPU32[((ptr)>>2)] + HEAP32[(((ptr)+(4))>>2)] * 4294967296;
+    };
+  
+  
+  var WebGPU = {
+  Internals:{
+  jsObjects:[],
+  jsObjectInsert:(ptr, jsObject) => {
+          ptr >>>= 0
+          WebGPU.Internals.jsObjects[ptr] = jsObject;
+        },
+  bufferOnUnmaps:[],
+  futures:[],
+  futureInsert:(futureId, promise) => {
+        },
+  },
+  getJsObject:(ptr) => {
+        if (!ptr) return undefined;
+        ptr >>>= 0
+        return WebGPU.Internals.jsObjects[ptr];
+      },
+  importJsAdapter:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateAdapter(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsBindGroup:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateBindGroup(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsBindGroupLayout:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateBindGroupLayout(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsBuffer:(buffer, parentPtr = 0) => {
+        // At the moment, we do not allow importing pending buffers.
+        assert(buffer.mapState === "unmapped");
+        var bufferPtr = _emwgpuImportBuffer(parentPtr);
+        WebGPU.Internals.jsObjectInsert(bufferPtr, buffer);
+        return bufferPtr;
+      },
+  importJsCommandBuffer:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateCommandBuffer(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsCommandEncoder:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateCommandEncoder(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsComputePassEncoder:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateComputePassEncoder(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsComputePipeline:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateComputePipeline(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsDevice:(device, parentPtr = 0) => {
+        var queuePtr = _emwgpuCreateQueue(parentPtr);
+        var devicePtr = _emwgpuCreateDevice(parentPtr, queuePtr);
+        WebGPU.Internals.jsObjectInsert(queuePtr, device.queue);
+        WebGPU.Internals.jsObjectInsert(devicePtr, device);
+        return devicePtr;
+      },
+  importJsExternalTexture:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateExternalTexture(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsPipelineLayout:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreatePipelineLayout(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsQuerySet:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateQuerySet(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsQueue:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateQueue(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsRenderBundle:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateRenderBundle(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsRenderBundleEncoder:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateRenderBundleEncoder(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsRenderPassEncoder:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateRenderPassEncoder(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsRenderPipeline:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateRenderPipeline(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsSampler:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateSampler(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsShaderModule:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateShaderModule(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsSurface:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateSurface(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsTexture:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateTexture(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  importJsTextureView:(obj, parentPtr = 0) => {
+            var ptr = _emwgpuCreateTextureView(parentPtr);
+            WebGPU.Internals.jsObjects[ptr] = obj;
+            return ptr;
+          },
+  errorCallback:(callback, type, message, userdata) => {
+        var sp = stackSave();
+        var messagePtr = stringToUTF8OnStack(message);
+        getWasmTableEntry(callback)(type, messagePtr, userdata);
+        stackRestore(sp);
+      },
+  iterateExtensions:(root, handlers) => {
+        
+        for (var ptr = HEAPU32[((root)>>2)]; ptr;
+                 ptr = HEAPU32[((ptr)>>2)]) {
+          var sType = HEAP32[(((ptr)+(4))>>2)];
+          // This will crash if there's no handler indicating either a bogus
+          // sType, or one we haven't implemented yet.
+          var handler = handlers[sType](ptr);
+        }
+      },
+  setStringView:(ptr, data, length) => {
+        HEAPU32[((ptr)>>2)] = data;
+        HEAPU32[(((ptr)+(4))>>2)] = length;
+      },
+  makeStringFromStringView:(stringViewPtr) => {
+        var ptr = HEAPU32[((stringViewPtr)>>2)];
+        var length = HEAPU32[(((stringViewPtr)+(4))>>2)];
+        // UTF8ToString stops at the first null terminator character in the
+        // string regardless of the length.
+        return UTF8ToString(ptr, length);
+      },
+  makeStringFromOptionalStringView:(stringViewPtr) => {
+        var ptr = HEAPU32[((stringViewPtr)>>2)];
+        var length = HEAPU32[(((stringViewPtr)+(4))>>2)];
+        // If we don't have a valid string pointer, just return undefined when
+        // optional.
+        if (!ptr) {
+          if (length === 0) {
+            return "";
+          }
+          return undefined;
+        }
+        // UTF8ToString stops at the first null terminator character in the
+        // string regardless of the length.
+        return UTF8ToString(ptr, length);
+      },
+  makeColor:(ptr) => {
+        return {
+          "r": HEAPF64[((ptr)>>3)],
+          "g": HEAPF64[(((ptr)+(8))>>3)],
+          "b": HEAPF64[(((ptr)+(16))>>3)],
+          "a": HEAPF64[(((ptr)+(24))>>3)],
+        };
+      },
+  makeExtent3D:(ptr) => {
+        return {
+          "width": HEAPU32[((ptr)>>2)],
+          "height": HEAPU32[(((ptr)+(4))>>2)],
+          "depthOrArrayLayers": HEAPU32[(((ptr)+(8))>>2)],
+        };
+      },
+  makeOrigin3D:(ptr) => {
+        return {
+          "x": HEAPU32[((ptr)>>2)],
+          "y": HEAPU32[(((ptr)+(4))>>2)],
+          "z": HEAPU32[(((ptr)+(8))>>2)],
+        };
+      },
+  makeTexelCopyTextureInfo:(ptr) => {
+        
+        return {
+          "texture": WebGPU.getJsObject(
+            HEAPU32[((ptr)>>2)]),
+          "mipLevel": HEAPU32[(((ptr)+(4))>>2)],
+          "origin": WebGPU.makeOrigin3D(ptr + 8),
+          "aspect": WebGPU.TextureAspect[HEAP32[(((ptr)+(20))>>2)]],
+        };
+      },
+  makeTexelCopyBufferLayout:(ptr) => {
+        var bytesPerRow = HEAPU32[(((ptr)+(8))>>2)];
+        var rowsPerImage = HEAPU32[(((ptr)+(12))>>2)];
+        return {
+          "offset": readI53FromI64(ptr),
+          "bytesPerRow": bytesPerRow === 4294967295 ? undefined : bytesPerRow,
+          "rowsPerImage": rowsPerImage === 4294967295 ? undefined : rowsPerImage,
+        };
+      },
+  makeTexelCopyBufferInfo:(ptr) => {
+        
+        var layoutPtr = ptr + 0;
+        var bufferCopyView = WebGPU.makeTexelCopyBufferLayout(layoutPtr);
+        bufferCopyView["buffer"] = WebGPU.getJsObject(
+          HEAPU32[(((ptr)+(16))>>2)]);
+        return bufferCopyView;
+      },
+  makePassTimestampWrites:(ptr) => {
+        if (ptr === 0) return undefined;
+        return {
+          "querySet": WebGPU.getJsObject(
+            HEAPU32[(((ptr)+(4))>>2)]),
+          "beginningOfPassWriteIndex": HEAPU32[(((ptr)+(8))>>2)],
+          "endOfPassWriteIndex": HEAPU32[(((ptr)+(12))>>2)],
+        };
+      },
+  makePipelineConstants:(constantCount, constantsPtr) => {
+        if (!constantCount) return;
+        var constants = {};
+        for (var i = 0; i < constantCount; ++i) {
+          var entryPtr = constantsPtr + 24 * i;
+          var key = WebGPU.makeStringFromStringView(entryPtr + 4);
+          constants[key] = HEAPF64[(((entryPtr)+(16))>>3)];
+        }
+        return constants;
+      },
+  makePipelineLayout:(layoutPtr) => {
+        if (!layoutPtr) return 'auto';
+        return WebGPU.getJsObject(layoutPtr);
+      },
+  makeComputeState:(ptr) => {
+        if (!ptr) return undefined;
+        
+        var desc = {
+          "module": WebGPU.getJsObject(
+            HEAPU32[(((ptr)+(4))>>2)]),
+          "constants": WebGPU.makePipelineConstants(
+            HEAPU32[(((ptr)+(16))>>2)],
+            HEAPU32[(((ptr)+(20))>>2)]),
+          "entryPoint": WebGPU.makeStringFromOptionalStringView(
+            ptr + 8),
+        };
+        return desc;
+      },
+  makeComputePipelineDesc:(descriptor) => {
+        
+  
+        var desc = {
+          "label": WebGPU.makeStringFromOptionalStringView(
+            descriptor + 4),
+          "layout": WebGPU.makePipelineLayout(
+            HEAPU32[(((descriptor)+(12))>>2)]),
+          "compute": WebGPU.makeComputeState(
+            descriptor + 16),
+        };
+        return desc;
+      },
+  makeRenderPipelineDesc:(descriptor) => {
+        
+  
+        function makePrimitiveState(psPtr) {
+          if (!psPtr) return undefined;
+          
+          return {
+            "topology": WebGPU.PrimitiveTopology[HEAP32[(((psPtr)+(4))>>2)]],
+            "stripIndexFormat": WebGPU.IndexFormat[HEAP32[(((psPtr)+(8))>>2)]],
+            "frontFace": WebGPU.FrontFace[HEAP32[(((psPtr)+(12))>>2)]],
+            "cullMode": WebGPU.CullMode[HEAP32[(((psPtr)+(16))>>2)]],
+            "unclippedDepth": !!(HEAPU32[(((psPtr)+(20))>>2)]),
+          };
+        }
+  
+        function makeBlendComponent(bdPtr) {
+          if (!bdPtr) return undefined;
+          return {
+            "operation": WebGPU.BlendOperation[HEAP32[((bdPtr)>>2)]],
+            "srcFactor": WebGPU.BlendFactor[HEAP32[(((bdPtr)+(4))>>2)]],
+            "dstFactor": WebGPU.BlendFactor[HEAP32[(((bdPtr)+(8))>>2)]],
+          };
+        }
+  
+        function makeBlendState(bsPtr) {
+          if (!bsPtr) return undefined;
+          return {
+            "alpha": makeBlendComponent(bsPtr + 12),
+            "color": makeBlendComponent(bsPtr + 0),
+          };
+        }
+  
+        function makeColorState(csPtr) {
+          
+          var format = WebGPU.TextureFormat[HEAP32[(((csPtr)+(4))>>2)]];
+          return format ? {
+            "format": format,
+            "blend": makeBlendState(HEAPU32[(((csPtr)+(8))>>2)]),
+            "writeMask": HEAPU32[(((csPtr)+(16))>>2)],
+          } : undefined;
+        }
+  
+        function makeColorStates(count, csArrayPtr) {
+          var states = [];
+          for (var i = 0; i < count; ++i) {
+            states.push(makeColorState(csArrayPtr + 24 * i));
+          }
+          return states;
+        }
+  
+        function makeStencilStateFace(ssfPtr) {
+          
+          return {
+            "compare": WebGPU.CompareFunction[HEAP32[((ssfPtr)>>2)]],
+            "failOp": WebGPU.StencilOperation[HEAP32[(((ssfPtr)+(4))>>2)]],
+            "depthFailOp": WebGPU.StencilOperation[HEAP32[(((ssfPtr)+(8))>>2)]],
+            "passOp": WebGPU.StencilOperation[HEAP32[(((ssfPtr)+(12))>>2)]],
+          };
+        }
+  
+        function makeDepthStencilState(dssPtr) {
+          if (!dssPtr) return undefined;
+  
+          
+          return {
+            "format": WebGPU.TextureFormat[HEAP32[(((dssPtr)+(4))>>2)]],
+            "depthWriteEnabled": !!(HEAPU32[(((dssPtr)+(8))>>2)]),
+            "depthCompare": WebGPU.CompareFunction[HEAP32[(((dssPtr)+(12))>>2)]],
+            "stencilFront": makeStencilStateFace(dssPtr + 16),
+            "stencilBack": makeStencilStateFace(dssPtr + 32),
+            "stencilReadMask": HEAPU32[(((dssPtr)+(48))>>2)],
+            "stencilWriteMask": HEAPU32[(((dssPtr)+(52))>>2)],
+            "depthBias": HEAP32[(((dssPtr)+(56))>>2)],
+            "depthBiasSlopeScale": HEAPF32[(((dssPtr)+(60))>>2)],
+            "depthBiasClamp": HEAPF32[(((dssPtr)+(64))>>2)],
+          };
+        }
+  
+        function makeVertexAttribute(vaPtr) {
+          
+          return {
+            "format": WebGPU.VertexFormat[HEAP32[(((vaPtr)+(4))>>2)]],
+            "offset": readI53FromI64((vaPtr)+(8)),
+            "shaderLocation": HEAPU32[(((vaPtr)+(16))>>2)],
+          };
+        }
+  
+        function makeVertexAttributes(count, vaArrayPtr) {
+          var vas = [];
+          for (var i = 0; i < count; ++i) {
+            vas.push(makeVertexAttribute(vaArrayPtr + i * 24));
+          }
+          return vas;
+        }
+  
+        function makeVertexBuffer(vbPtr) {
+          if (!vbPtr) return undefined;
+          var stepMode = WebGPU.VertexStepMode[HEAP32[(((vbPtr)+(4))>>2)]];
+          var attributeCount = HEAPU32[(((vbPtr)+(16))>>2)];
+          if (!stepMode && !attributeCount) {
+            return null;
+          }
+          return {
+            "arrayStride": readI53FromI64((vbPtr)+(8)),
+            "stepMode": stepMode,
+            "attributes": makeVertexAttributes(
+              attributeCount,
+              HEAPU32[(((vbPtr)+(20))>>2)]),
+          };
+        }
+  
+        function makeVertexBuffers(count, vbArrayPtr) {
+          if (!count) return undefined;
+  
+          var vbs = [];
+          for (var i = 0; i < count; ++i) {
+            vbs.push(makeVertexBuffer(vbArrayPtr + i * 24));
+          }
+          return vbs;
+        }
+  
+        function makeVertexState(viPtr) {
+          if (!viPtr) return undefined;
+          
+          var desc = {
+            "module": WebGPU.getJsObject(
+              HEAPU32[(((viPtr)+(4))>>2)]),
+            "constants": WebGPU.makePipelineConstants(
+              HEAPU32[(((viPtr)+(16))>>2)],
+              HEAPU32[(((viPtr)+(20))>>2)]),
+            "buffers": makeVertexBuffers(
+              HEAPU32[(((viPtr)+(24))>>2)],
+              HEAPU32[(((viPtr)+(28))>>2)]),
+            "entryPoint": WebGPU.makeStringFromOptionalStringView(
+              viPtr + 8),
+            };
+          return desc;
+        }
+  
+        function makeMultisampleState(msPtr) {
+          if (!msPtr) return undefined;
+          
+          return {
+            "count": HEAPU32[(((msPtr)+(4))>>2)],
+            "mask": HEAPU32[(((msPtr)+(8))>>2)],
+            "alphaToCoverageEnabled": !!(HEAPU32[(((msPtr)+(12))>>2)]),
+          };
+        }
+  
+        function makeFragmentState(fsPtr) {
+          if (!fsPtr) return undefined;
+          
+          var desc = {
+            "module": WebGPU.getJsObject(
+              HEAPU32[(((fsPtr)+(4))>>2)]),
+            "constants": WebGPU.makePipelineConstants(
+              HEAPU32[(((fsPtr)+(16))>>2)],
+              HEAPU32[(((fsPtr)+(20))>>2)]),
+            "targets": makeColorStates(
+              HEAPU32[(((fsPtr)+(24))>>2)],
+              HEAPU32[(((fsPtr)+(28))>>2)]),
+            "entryPoint": WebGPU.makeStringFromOptionalStringView(
+              fsPtr + 8),
+            };
+          return desc;
+        }
+  
+        var desc = {
+          "label": WebGPU.makeStringFromOptionalStringView(
+            descriptor + 4),
+          "layout": WebGPU.makePipelineLayout(
+            HEAPU32[(((descriptor)+(12))>>2)]),
+          "vertex": makeVertexState(
+            descriptor + 16),
+          "primitive": makePrimitiveState(
+            descriptor + 48),
+          "depthStencil": makeDepthStencilState(
+            HEAPU32[(((descriptor)+(72))>>2)]),
+          "multisample": makeMultisampleState(
+            descriptor + 76),
+          "fragment": makeFragmentState(
+            HEAPU32[(((descriptor)+(92))>>2)]),
+        };
+        return desc;
+      },
+  fillLimitStruct:(limits, limitsOutPtr) => {
+        
+        var nextInChainPtr = HEAPU32[((limitsOutPtr)>>2)];
+  
+        function setLimitValueU32(name, basePtr, limitOffset, fallbackValue = 0) {
+          var limitValue = limits[name] ?? fallbackValue;
+          HEAPU32[(((basePtr)+(limitOffset))>>2)] = limitValue;
+        }
+        function setLimitValueU64(name, basePtr, limitOffset, fallbackValue = 0) {
+          var limitValue = limits[name] ?? fallbackValue;
+          // Limits are integer-valued JS `Number`s, so they fit in 'i53'.
+          writeI53ToI64((basePtr)+(limitOffset), limitValue);
+        }
+  
+        setLimitValueU32('maxTextureDimension1D',                     limitsOutPtr, 4);
+        setLimitValueU32('maxTextureDimension2D',                     limitsOutPtr, 8);
+        setLimitValueU32('maxTextureDimension3D',                     limitsOutPtr, 12);
+        setLimitValueU32('maxTextureArrayLayers',                     limitsOutPtr, 16);
+        setLimitValueU32('maxBindGroups',                             limitsOutPtr, 20);
+        setLimitValueU32('maxBindGroupsPlusVertexBuffers',            limitsOutPtr, 24);
+        setLimitValueU32('maxBindingsPerBindGroup',                   limitsOutPtr, 28);
+        setLimitValueU32('maxDynamicUniformBuffersPerPipelineLayout', limitsOutPtr, 32);
+        setLimitValueU32('maxDynamicStorageBuffersPerPipelineLayout', limitsOutPtr, 36);
+        setLimitValueU32('maxSampledTexturesPerShaderStage',          limitsOutPtr, 40);
+        setLimitValueU32('maxSamplersPerShaderStage',                 limitsOutPtr, 44);
+        setLimitValueU32('maxStorageBuffersPerShaderStage',           limitsOutPtr, 48);
+        setLimitValueU32('maxStorageTexturesPerShaderStage',          limitsOutPtr, 52);
+        setLimitValueU32('maxUniformBuffersPerShaderStage',           limitsOutPtr, 56);
+        setLimitValueU32('minUniformBufferOffsetAlignment',           limitsOutPtr, 80);
+        setLimitValueU32('minStorageBufferOffsetAlignment',           limitsOutPtr, 84);
+        setLimitValueU64('maxUniformBufferBindingSize',               limitsOutPtr, 64);
+        setLimitValueU64('maxStorageBufferBindingSize',               limitsOutPtr, 72);
+        setLimitValueU32('maxVertexBuffers',                          limitsOutPtr, 88);
+        setLimitValueU64('maxBufferSize',                             limitsOutPtr, 96);
+        setLimitValueU32('maxVertexAttributes',                       limitsOutPtr, 104);
+        setLimitValueU32('maxVertexBufferArrayStride',                limitsOutPtr, 108);
+        setLimitValueU32('maxInterStageShaderVariables',              limitsOutPtr, 112);
+        setLimitValueU32('maxColorAttachments',                       limitsOutPtr, 116);
+        setLimitValueU32('maxColorAttachmentBytesPerSample',          limitsOutPtr, 120);
+        setLimitValueU32('maxComputeWorkgroupStorageSize',            limitsOutPtr, 124);
+        setLimitValueU32('maxComputeInvocationsPerWorkgroup',         limitsOutPtr, 128);
+        setLimitValueU32('maxComputeWorkgroupSizeX',                  limitsOutPtr, 132);
+        setLimitValueU32('maxComputeWorkgroupSizeY',                  limitsOutPtr, 136);
+        setLimitValueU32('maxComputeWorkgroupSizeZ',                  limitsOutPtr, 140);
+        setLimitValueU32('maxComputeWorkgroupsPerDimension',          limitsOutPtr, 144);
+        // Note this limit is new and won't be present in all browsers for a while. Fall back to 0.
+        setLimitValueU32('maxImmediateSize',                          limitsOutPtr, 148);
+  
+        if (nextInChainPtr !== 0) {
+          var sType = HEAP32[(((nextInChainPtr)+(4))>>2)];
+          var compatibilityModeLimitsPtr = nextInChainPtr;
+          
+  
+          // Note these limits are new and won't be present in all browsers for a while. Fall back to exposing the PerShaderStage limit.
+          setLimitValueU32('maxStorageBuffersInVertexStage',    compatibilityModeLimitsPtr, 8,    limits.maxStorageBuffersPerShaderStage);
+          setLimitValueU32('maxStorageBuffersInFragmentStage',  compatibilityModeLimitsPtr, 16,  limits.maxStorageBuffersPerShaderStage);
+          setLimitValueU32('maxStorageTexturesInVertexStage',   compatibilityModeLimitsPtr, 12,   limits.maxStorageTexturesPerShaderStage);
+          setLimitValueU32('maxStorageTexturesInFragmentStage', compatibilityModeLimitsPtr, 20, limits.maxStorageTexturesPerShaderStage);
+        }
+      },
+  fillAdapterInfoStruct:(info, infoStruct) => {
+        
+  
+        // Populate subgroup limits.
+        HEAPU32[(((infoStruct)+(52))>>2)] = info.subgroupMinSize;
+        HEAPU32[(((infoStruct)+(56))>>2)] = info.subgroupMaxSize;
+  
+        // Append all the strings together to condense into a single malloc.
+        var strs = info.vendor + info.architecture + info.device + info.description;
+        var strPtr = stringToNewUTF8(strs);
+  
+        var vendorLen = lengthBytesUTF8(info.vendor);
+        WebGPU.setStringView(infoStruct + 4, strPtr, vendorLen);
+        strPtr += vendorLen;
+  
+        var architectureLen = lengthBytesUTF8(info.architecture);
+        WebGPU.setStringView(infoStruct + 12, strPtr, architectureLen);
+        strPtr += architectureLen;
+  
+        var deviceLen = lengthBytesUTF8(info.device);
+        WebGPU.setStringView(infoStruct + 20, strPtr, deviceLen);
+        strPtr += deviceLen;
+  
+        var descriptionLen = lengthBytesUTF8(info.description);
+        WebGPU.setStringView(infoStruct + 28, strPtr, descriptionLen);
+        strPtr += descriptionLen;
+  
+        HEAP32[(((infoStruct)+(36))>>2)] = 2;
+        var adapterType = info.isFallbackAdapter ? 3 : 4;
+        HEAP32[(((infoStruct)+(40))>>2)] = adapterType;
+        HEAPU32[(((infoStruct)+(44))>>2)] = 0;
+        HEAPU32[(((infoStruct)+(48))>>2)] = 0;
+      },
+  AddressMode:[,"clamp-to-edge","repeat","mirror-repeat"],
+  BlendFactor:[,"zero","one","src","one-minus-src","src-alpha","one-minus-src-alpha","dst","one-minus-dst","dst-alpha","one-minus-dst-alpha","src-alpha-saturated","constant","one-minus-constant","src1","one-minus-src1","src1-alpha","one-minus-src1-alpha"],
+  BlendOperation:[,"add","subtract","reverse-subtract","min","max"],
+  BufferBindingType:[,,"uniform","storage","read-only-storage"],
+  BufferMapState:[,"unmapped","pending","mapped"],
+  CompareFunction:[,"never","less","equal","less-equal","greater","not-equal","greater-equal","always"],
+  CompilationInfoRequestStatus:[,"success","callback-cancelled"],
+  ComponentSwizzle:[,"0","1","r","g","b","a"],
+  CompositeAlphaMode:[,"opaque","premultiplied","unpremultiplied","inherit"],
+  CullMode:[,"none","front","back"],
+  ErrorFilter:[,"validation","out-of-memory","internal"],
+  FeatureLevel:[,"compatibility","core"],
+  FeatureName:{
+  1:"core-features-and-limits",
+  2:"depth-clip-control",
+  3:"depth32float-stencil8",
+  4:"texture-compression-bc",
+  5:"texture-compression-bc-sliced-3d",
+  6:"texture-compression-etc2",
+  7:"texture-compression-astc",
+  8:"texture-compression-astc-sliced-3d",
+  9:"timestamp-query",
+  10:"indirect-first-instance",
+  11:"shader-f16",
+  12:"rg11b10ufloat-renderable",
+  13:"bgra8unorm-storage",
+  14:"float32-filterable",
+  15:"float32-blendable",
+  16:"clip-distances",
+  17:"dual-source-blending",
+  18:"subgroups",
+  19:"texture-formats-tier1",
+  20:"texture-formats-tier2",
+  21:"primitive-index",
+  22:"texture-component-swizzle",
+  327692:"chromium-experimental-unorm16-texture-formats",
+  327729:"chromium-experimental-multi-draw-indirect",
+  },
+  FilterMode:[,"nearest","linear"],
+  FrontFace:[,"ccw","cw"],
+  IndexFormat:[,"uint16","uint32"],
+  InstanceFeatureName:[,"timed-wait-any","shader-source-spirv","multiple-devices-per-adapter"],
+  LoadOp:[,"load","clear"],
+  MipmapFilterMode:[,"nearest","linear"],
+  OptionalBool:["false","true",],
+  PowerPreference:[,"low-power","high-performance"],
+  PredefinedColorSpace:[,"srgb","display-p3"],
+  PrimitiveTopology:[,"point-list","line-list","line-strip","triangle-list","triangle-strip"],
+  QueryType:[,"occlusion","timestamp"],
+  SamplerBindingType:[,,"filtering","non-filtering","comparison"],
+  Status:[,"success","error"],
+  StencilOperation:[,"keep","zero","replace","invert","increment-clamp","decrement-clamp","increment-wrap","decrement-wrap"],
+  StorageTextureAccess:[,,"write-only","read-only","read-write"],
+  StoreOp:[,"store","discard"],
+  SurfaceGetCurrentTextureStatus:[,"success-optimal","success-suboptimal","timeout","outdated","lost","error"],
+  TextureAspect:[,"all","stencil-only","depth-only"],
+  TextureDimension:[,"1d","2d","3d"],
+  TextureFormat:[,"r8unorm","r8snorm","r8uint","r8sint","r16unorm","r16snorm","r16uint","r16sint","r16float","rg8unorm","rg8snorm","rg8uint","rg8sint","r32float","r32uint","r32sint","rg16unorm","rg16snorm","rg16uint","rg16sint","rg16float","rgba8unorm","rgba8unorm-srgb","rgba8snorm","rgba8uint","rgba8sint","bgra8unorm","bgra8unorm-srgb","rgb10a2uint","rgb10a2unorm","rg11b10ufloat","rgb9e5ufloat","rg32float","rg32uint","rg32sint","rgba16unorm","rgba16snorm","rgba16uint","rgba16sint","rgba16float","rgba32float","rgba32uint","rgba32sint","stencil8","depth16unorm","depth24plus","depth24plus-stencil8","depth32float","depth32float-stencil8","bc1-rgba-unorm","bc1-rgba-unorm-srgb","bc2-rgba-unorm","bc2-rgba-unorm-srgb","bc3-rgba-unorm","bc3-rgba-unorm-srgb","bc4-r-unorm","bc4-r-snorm","bc5-rg-unorm","bc5-rg-snorm","bc6h-rgb-ufloat","bc6h-rgb-float","bc7-rgba-unorm","bc7-rgba-unorm-srgb","etc2-rgb8unorm","etc2-rgb8unorm-srgb","etc2-rgb8a1unorm","etc2-rgb8a1unorm-srgb","etc2-rgba8unorm","etc2-rgba8unorm-srgb","eac-r11unorm","eac-r11snorm","eac-rg11unorm","eac-rg11snorm","astc-4x4-unorm","astc-4x4-unorm-srgb","astc-5x4-unorm","astc-5x4-unorm-srgb","astc-5x5-unorm","astc-5x5-unorm-srgb","astc-6x5-unorm","astc-6x5-unorm-srgb","astc-6x6-unorm","astc-6x6-unorm-srgb","astc-8x5-unorm","astc-8x5-unorm-srgb","astc-8x6-unorm","astc-8x6-unorm-srgb","astc-8x8-unorm","astc-8x8-unorm-srgb","astc-10x5-unorm","astc-10x5-unorm-srgb","astc-10x6-unorm","astc-10x6-unorm-srgb","astc-10x8-unorm","astc-10x8-unorm-srgb","astc-10x10-unorm","astc-10x10-unorm-srgb","astc-12x10-unorm","astc-12x10-unorm-srgb","astc-12x12-unorm","astc-12x12-unorm-srgb"],
+  TextureSampleType:[,,"float","unfilterable-float","depth","sint","uint"],
+  TextureViewDimension:[,"1d","2d","2d-array","cube","cube-array","3d"],
+  ToneMappingMode:[,"standard","extended"],
+  VertexFormat:[,"uint8","uint8x2","uint8x4","sint8","sint8x2","sint8x4","unorm8","unorm8x2","unorm8x4","snorm8","snorm8x2","snorm8x4","uint16","uint16x2","uint16x4","sint16","sint16x2","sint16x4","unorm16","unorm16x2","unorm16x4","snorm16","snorm16x2","snorm16x4","float16","float16x2","float16x4","float32","float32x2","float32x3","float32x4","uint32","uint32x2","uint32x3","uint32x4","sint32","sint32x2","sint32x3","sint32x4","unorm10-10-10-2","unorm8x4-bgra"],
+  VertexStepMode:[,"vertex","instance"],
+  WGSLLanguageFeatureName:[,"readonly_and_readwrite_storage_textures","packed_4x8_integer_dot_product","unrestricted_pointer_parameters","pointer_composite_access","uniform_buffer_standard_layout","subgroup_id","texture_and_sampler_let","subgroup_uniformity","texture_formats_tier1","linear_indexing"],
+  };
+  
+  var _emwgpuBufferGetConstMappedRange = (bufferPtr, offset, size) => {
+      var buffer = WebGPU.getJsObject(bufferPtr);
+  
+      if (size == -1) size = undefined;
+  
+      var mapped;
+      try {
+        mapped = buffer.getMappedRange(offset, size);
+      } catch (ex) {
+        return 0;
+      }
+      var data = _memalign(16, mapped.byteLength);
+      HEAPU8.set(new Uint8Array(mapped), data);
+      WebGPU.Internals.bufferOnUnmaps[bufferPtr].push(() => _free(data));
+      return data;
+    };
+
+  
+  
+  
+  
+  var _emwgpuBufferGetMappedRange = (bufferPtr, offset, size) => {
+      var buffer = WebGPU.getJsObject(bufferPtr);
+  
+      if (size == -1) size = undefined;
+  
+      var mapped;
+      try {
+        mapped = buffer.getMappedRange(offset, size);
+      } catch (ex) {
+        return 0;
+      }
+  
+      var data = _memalign(16, mapped.byteLength);
+      HEAPU8.fill(0, data, mapped.byteLength);
+      WebGPU.Internals.bufferOnUnmaps[bufferPtr].push(() => {
+        new Uint8Array(mapped).set(HEAPU8.subarray(data, data + mapped.byteLength));
+        _free(data);
+      });
+      return data;
+    };
+
+  
+  
+  
+  
+  
+  
+  var _emwgpuBufferMapAsync = function(bufferPtr, futureId, mode, offset, size) {
+    futureId = bigintToI53Checked(futureId);
+    mode = bigintToI53Checked(mode);
+  
+    
+      var buffer = WebGPU.getJsObject(bufferPtr);
+      WebGPU.Internals.bufferOnUnmaps[bufferPtr] = [];
+  
+      if (size == -1) size = undefined;
+  
+      runtimeKeepalivePush(); // mapAsync
+      WebGPU.Internals.futureInsert(futureId, buffer.mapAsync(mode, offset, size).then(() => {
+        runtimeKeepalivePop(); // mapAsync fulfilled
+        callUserCallback(() => {
+          _emwgpuOnMapAsyncCompleted(futureId, 1,
+            0);
+        });
+      }, (ex) => {
+        runtimeKeepalivePop(); // mapAsync rejected
+        callUserCallback(() => {
+          var sp = stackSave();
+          var messagePtr = stringToUTF8OnStack(ex.message);
+          var status =
+            ex.name === 'AbortError' ? 4 :
+            ex.name === 'OperationError' ? 3 :
+            0;
+          
+          _emwgpuOnMapAsyncCompleted(futureId, status, messagePtr);
+          delete WebGPU.Internals.bufferOnUnmaps[bufferPtr];
+        });
+      }));
+    ;
+  };
+
+  
+  var _emwgpuBufferUnmap = (bufferPtr) => {
+      var buffer = WebGPU.getJsObject(bufferPtr);
+  
+      var onUnmap = WebGPU.Internals.bufferOnUnmaps[bufferPtr];
+      if (!onUnmap) {
+        // Already unmapped
+        return;
+      }
+  
+      for (var i = 0; i < onUnmap.length; ++i) {
+        onUnmap[i]();
+      }
+      delete WebGPU.Internals.bufferOnUnmaps[bufferPtr]
+  
+      buffer.unmap();
+    };
+
+  
+  var _emwgpuDelete = (ptr) => {
+      delete WebGPU.Internals.jsObjects[ptr];
+    };
+
+  
+  var _emwgpuDeviceCreateBuffer = (devicePtr, descriptor, bufferPtr) => {
+      
+  
+      var mappedAtCreation = !!(HEAPU32[(((descriptor)+(32))>>2)]);
+  
+      var desc = {
+        "label": WebGPU.makeStringFromOptionalStringView(
+          descriptor + 4),
+        "usage": HEAPU32[(((descriptor)+(16))>>2)],
+        "size": readI53FromI64((descriptor)+(24)),
+        "mappedAtCreation": mappedAtCreation,
+      };
+  
+      var device = WebGPU.getJsObject(devicePtr);
+      var buffer;
+      try {
+        buffer = device.createBuffer(desc);
+      } catch (ex) {
+        // The only exception should be RangeError if mapping at creation ran out of memory.
+        
+        
+        return false;
+      }
+      WebGPU.Internals.jsObjectInsert(bufferPtr, buffer);
+      if (mappedAtCreation) {
+        WebGPU.Internals.bufferOnUnmaps[bufferPtr] = [];
+      }
+      return true;
+    };
+
+  
+  
+  
+  
+  
+  
+  var _emwgpuDeviceCreateRenderPipelineAsync = function(devicePtr, futureId, descriptor, pipelinePtr) {
+    futureId = bigintToI53Checked(futureId);
+  
+    
+      var desc = WebGPU.makeRenderPipelineDesc(descriptor);
+      var device = WebGPU.getJsObject(devicePtr);
+      runtimeKeepalivePush(); // createRenderPipelineAsync
+      WebGPU.Internals.futureInsert(futureId, device.createRenderPipelineAsync(desc).then((pipeline) => {
+        runtimeKeepalivePop(); // createRenderPipelineAsync fulfilled
+        callUserCallback(() => {
+          WebGPU.Internals.jsObjectInsert(pipelinePtr, pipeline);
+          _emwgpuOnCreateRenderPipelineCompleted(futureId, 1,
+            pipelinePtr, 0);
+        });
+      }, (pipelineError) => {
+        runtimeKeepalivePop(); // createRenderPipelineAsync rejected
+        callUserCallback(() => {
+          var sp = stackSave();
+          var messagePtr = stringToUTF8OnStack(pipelineError.message);
+          var status =
+            pipelineError.reason === 'validation' ? 3 :
+            pipelineError.reason === 'internal' ? 4 :
+            0;
+          
+          _emwgpuOnCreateRenderPipelineCompleted(futureId, status,
+            pipelinePtr, messagePtr);
+          stackRestore(sp);
+        });
+      }));
+    ;
+  };
+
+  
+  var _emwgpuDeviceCreateShaderModule = (devicePtr, descriptor, shaderModulePtr) => {
+      
+      var nextInChainPtr = HEAPU32[((descriptor)>>2)];
+      var sType = HEAP32[(((nextInChainPtr)+(4))>>2)];
+  
+      var desc = {
+        "label": WebGPU.makeStringFromOptionalStringView(
+          descriptor + 4),
+        "code": "",
+      };
+  
+      switch (sType) {
+        case 2: {
+          desc["code"] = WebGPU.makeStringFromStringView(
+            nextInChainPtr + 8
+          );
+          break;
+        }
+      }
+  
+      var device = WebGPU.getJsObject(devicePtr);
+      WebGPU.Internals.jsObjectInsert(shaderModulePtr, device.createShaderModule(desc));
+    };
+
+  
+  var _emwgpuDeviceDestroy = (devicePtr) => {
+      const device = WebGPU.getJsObject(devicePtr);
+      // Remove the onuncapturederror handler which holds a pointer to the WGPUDevice.
+      device.onuncapturederror = null;
+      device.destroy()
+    };
+
+  
+  
+  
+  
+  
+  
+  var _emwgpuQueueOnSubmittedWorkDone = function(queuePtr, futureId) {
+    futureId = bigintToI53Checked(futureId);
+  
+    
+      var queue = WebGPU.getJsObject(queuePtr);
+  
+      runtimeKeepalivePush(); // onSubmittedWorkDone
+      WebGPU.Internals.futureInsert(futureId, queue.onSubmittedWorkDone().then(() => {
+        runtimeKeepalivePop(); // onSubmittedWorkDone fulfilled (assumed not to reject)
+        callUserCallback(() => {
+          _emwgpuOnWorkDoneCompleted(futureId, 1);
+        });
+      }));
+    ;
+  };
+
+  
+  
+  
+  var _emwgpuSetLabel = (ptr, data, length) => {
+      var obj = WebGPU.getJsObject(ptr);
+      obj.label = UTF8ToString(data, length);
+    };
+
   var ENV = {
   };
   
@@ -7036,6 +8013,11 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
     return e.errno;
   }
   }
+
+  var _getentropy = (buffer, size) => {
+      randomFill(HEAPU8.subarray(buffer, buffer + size));
+      return 0;
+    };
 
   var _glActiveTexture = (x0) => GLctx.activeTexture(x0);
 
@@ -7431,11 +8413,6 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
 
   var _glGenerateMipmap = (x0) => GLctx.generateMipmap(x0);
 
-  var writeI53ToI64 = (ptr, num) => {
-      HEAPU32[((ptr)>>2)] = num;
-      var lower = HEAPU32[((ptr)>>2)];
-      HEAPU32[(((ptr)+(4))>>2)] = (num - lower)/4294967296;
-    };
   
   
   var webglGetExtensions = function $webglGetExtensions() {
@@ -8012,6 +8989,25 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   var _glTexStorage2D = (x0, x1, x2, x3, x4) => GLctx.texStorage2D(x0, x1, x2, x3, x4);
 
   
+  
+  
+  var _glTexSubImage2D = (target, level, xoffset, yoffset, width, height, format, type, pixels) => {
+      if (GL.currentContext.version >= 2) {
+        if (GLctx.currentPixelUnpackBufferBinding) {
+          GLctx.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+          return;
+        }
+        if (pixels) {
+          var heap = heapObjectForWebGLType(type);
+          GLctx.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, heap, toTypedArrayIndex(pixels, heap));
+          return;
+        }
+      }
+      var pixelData = pixels ? emscriptenWebGLGetTexPixelData(type, format, width, height, pixels, 0) : null;
+      GLctx.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixelData);
+    };
+
+  
   var _glTexSubImage3D = (target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels) => {
       if (GLctx.currentPixelUnpackBufferBinding) {
         GLctx.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
@@ -8310,7 +9306,7 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			return wasmTable.get(ptr);
   		},
   error:function () {
-  			err.apply(null, Array.from(arguments)); // eslint-disable-line no-undef
+  			err.apply(null, Array.from(arguments));
   		},
   print:function () {
   			out.apply(null, Array.from(arguments)); // eslint-disable-line no-undef
@@ -8385,18 +9381,22 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   locale:"en",
   canvas_resize_policy:2,
   virtual_keyboard:false,
-  persistent_drops:false,
   godot_pool_size:4,
+  debug_port:null,
   on_execute:null,
+  on_terminate_pid:null,
   on_exit:null,
+  pid:0,
   init_config:function (p_opts) {
   			GodotConfig.canvas_resize_policy = p_opts['canvasResizePolicy'];
   			GodotConfig.canvas = p_opts['canvas'];
   			GodotConfig.locale = p_opts['locale'] || GodotConfig.locale;
   			GodotConfig.virtual_keyboard = p_opts['virtualKeyboard'];
-  			GodotConfig.persistent_drops = !!p_opts['persistentDrops'];
   			GodotConfig.godot_pool_size = p_opts['godotPoolSize'];
+  			GodotConfig.debug_port = p_opts['debugPort'];
+  			GodotConfig.pid = p_opts['pid'];
   			GodotConfig.on_execute = p_opts['onExecute'];
+  			GodotConfig.on_terminate_pid = p_opts['onTerminatePID'];
   			GodotConfig.on_exit = p_opts['onExit'];
   			if (p_opts['focusCanvas']) {
   				GodotConfig.canvas.focus();
@@ -8410,7 +9410,7 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			GodotConfig.locale = 'en';
   			GodotConfig.canvas_resize_policy = 2;
   			GodotConfig.virtual_keyboard = false;
-  			GodotConfig.persistent_drops = false;
+  			GodotConfig.debug_port = null;
   			GodotConfig.on_execute = null;
   			GodotConfig.on_exit = null;
   		},
@@ -8556,1104 +9556,617 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   };
   
   var GodotAudio = {
-  MAX_VOLUME_CHANNELS:8,
-  GodotChannel:{
-  CHANNEL_L:0,
-  CHANNEL_R:1,
-  CHANNEL_C:3,
-  CHANNEL_LFE:4,
-  CHANNEL_RL:5,
-  CHANNEL_RR:6,
-  CHANNEL_SL:7,
-  CHANNEL_SR:8,
-  },
-  WebChannel:{
-  CHANNEL_L:0,
-  CHANNEL_R:1,
-  CHANNEL_SL:2,
-  CHANNEL_SR:3,
-  CHANNEL_C:4,
-  CHANNEL_LFE:5,
-  },
-  samples:null,
-  Sample:class Sample {
+  ctx:null,
+  input:null,
+  driver:null,
+  sample_driver:null,
+  interval:0,
+  GodotSampleDriver:function GodotSampleDriver(audioContext, positionWorkletPath) {
+  	/** @type {?AudioContext} */
+  	let ctx = audioContext;
+  	/** @type {?Promise} */
+  	let audioPositionWorkletPromise = ctx.audioWorklet ? ctx.audioWorklet.addModule(positionWorkletPath) : null;
+  	/** @type {!Array<AudioWorkletNode>} */
+  	const audioPositionWorkletNodes = [];
+  
+  	/** @enum {string} */
+  	const LoopMode = {
+  		DISABLED: 'disabled',
+  		FORWARD: 'forward',
+  		BACKWARD: 'backward',
+  		PINGPONG: 'pingpong',
+  	};
+  	const GodotChannel = Object.freeze({
+  		CHANNEL_L: 0,
+  		CHANNEL_R: 1,
+  		CHANNEL_C: 2,
+  		CHANNEL_LFE: 3,
+  		CHANNEL_SL: 4, // Surround left
+  		CHANNEL_SR: 5, // Surround right
+  		CHANNEL_SBL: 6, // Surround back left (7.1)
+  		CHANNEL_SBR: 7, // Surround back right (7.1)
+  	});
+  	const WebChannel = Object.freeze({
+  		CHANNEL_L: 0,
+  		CHANNEL_R: 1,
+  		CHANNEL_SL: 2,
+  		CHANNEL_SR: 3,
+  		CHANNEL_C: 4,
+  		CHANNEL_LFE: 5,
+  	});
+  	const MAX_VOLUME_CHANNELS = 8;
+  	const NUMBER_OF_WEB_CHANNELS = Object.keys(WebChannel).length;
+  	const MAX_SAFE_FLOAT32_INTEGER = 16777215;
   	/**
-  	 * Returns a `Sample`.
-  	 * @param {string} id Id of the `Sample` to get.
-  	 * @returns {Sample}
-  	 * @throws {ReferenceError} When no `Sample` is found
+  	 * JS pair of a Godot AudioBus.
+  	 * @typedef {{
+  	 *   getId: function(): number,
+  	 *   getInputNode: function(): !AudioNode,
+  	 *   getOutputNode: function(): !AudioNode,
+  	 *   setVolumeDb: function (GodotBus?): void,
+  	 *   setSend: function(GodotBus?): void,
+  	 *   setMute: function(boolean): void,
+  	 *   setSoloMute: function(boolean): void,
+  	 *   clear: function(): void,
+  	 * }}
   	 */
-  	static getSample(id) {
-  		if (!GodotAudio.samples.has(id)) {
-  			throw new ReferenceError(`Could not find sample "${id}"`);
-  		}
-  		return GodotAudio.samples.get(id);
+  	var GodotBus; // eslint-disable-line no-var, no-unassigned-vars
+  	/**
+  	 * A mixing sub-graph to control GodotPlayback volume outputs to a GodotBus.
+  	 * @typedef {{
+  	 *   setVolume: function(!Float32Array): void,
+  	 *   getInputNode: function(): !AudioNode,
+  	 *   getOutputNode: function(): !AudioNode,
+  	 *   clear: function(): void,
+  	 * }}
+  	 */
+  	var GodotVolumeMixer; // eslint-disable-line no-var, no-unassigned-vars
+  	/**
+  	 * JS pair of a Godot AudioStream/AudioSample.
+  	 * @typedef {{
+  	 *   loopBegin: number,
+  	 *   loopEnd: number,
+  	 *   loopMode: LoopMode,
+  	 *   length: number,
+  	 *   getBuffer: function(): !AudioBuffer,
+  	 * }}
+  	 */
+  	var GodotStream; // eslint-disable-line no-var, no-unassigned-vars
+  	/**
+  	 * JS pair of a Godot AudioStreamPlayback/AudioSamplePlayback.
+  	 * @typedef {{
+  	 *   stop: function(): void,
+  	 *   start: function(number): void,
+  	 *   pause: function(boolean): void,
+  	 *   setVolumes: function(Array<number>, !Float32Array),
+  	 *   setPitchScale: function(number): void,
+  	 *   getPlaybackPosition: function(): number,
+  	 * }}
+  	 */
+  	var GodotPlayback; // eslint-disable-line no-var, no-unassigned-vars
+  
+  	/** @type {GodotBus?} */
+  	let busSolo = null;
+  	/** @type {Array<GodotBus>} */
+  	let buses = [];
+  	/** @type {Map<string, GodotStream>} */
+  	const streams = new Map();
+  	/** @type {Map<string, GodotPlayback>} */
+  	const playbacks = new Map();
+  
+  	/** @type {?function(number): void}*/
+  	let finishedCallback = null;
+  
+  	/**
+  	 * @param {?function(number): void} callback
+  	 */
+  	function setFinishedCallback(callback) {
+  		finishedCallback = callback;
   	}
   
   	/**
-  	 * Returns a `Sample` or `null`, if it doesn't exist.
-  	 * @param {string} id Id of the `Sample` to get.
-  	 * @returns {Sample?}
+  	 * @param {number} db
+  	 * @return {number}
   	 */
-  	static getSampleOrNull(id) {
-  		return GodotAudio.samples.get(id) ?? null;
+  	function db_to_linear(db) {
+  		return Math.exp(db * 0.11512925464970228420089957273422); // eslint-disable-line no-loss-of-precision
   	}
   
   	/**
-  	 * Creates a `Sample` based on the params. Will register it to the
-  	 * `GodotAudio.samples` registry.
-  	 * @param {SampleParams} params Base params
-  	 * @param {SampleOptions | undefined} options Optional params.
-  	 * @returns {Sample}
+  	 * @return {!GodotBus}
   	 */
-  	static create(params, options = {}) {
-  		const sample = new GodotAudio.Sample(params, options);
-  		GodotAudio.samples.set(params.id, sample);
-  		return sample;
+  	function createBus() {
+  		/** @type {!GainNode} */ const muteNode = ctx.createGain();
+  		/** @type {!GainNode} */ const gainNode = ctx.createGain();
+  		/** @type {!GainNode} */ const soloNode = ctx.createGain();
+  		gainNode.connect(soloNode).connect(muteNode);
+  
+  		const bus = {};
+  		/** @return {!AudioNode} */ bus.getInputNode = () => gainNode;
+  		/** @return {!AudioNode} */ bus.getOutputNode = () => muteNode;
+  		/** @return {number} */
+  		bus.getId = function () {
+  			return buses.indexOf(bus);
+  		};
+  		/** @param {number} val */
+  		bus.setVolumeDb = function (val) {
+  			const linear = db_to_linear(val);
+  			if (isFinite(linear)) {
+  				gainNode.gain.value = linear;
+  			}
+  		};
+  		/** @param {?GodotBus} val */
+  		bus.setSend = function (val) {
+  			if (val == null) {
+  				if (bus.getId() != 0) {
+  					GodotRuntime.error(`Cannot set bus send to null when the bus not at index 0 (current index: ${bus.getId()})`);
+  					return;
+  				}
+  				bus.getOutputNode().connect(ctx.destination);
+  			} else {
+  				bus.getOutputNode().disconnect();
+  				bus.getOutputNode().connect(val.getInputNode());
+  			}
+  		};
+  		/** @param {boolean} enable */
+  		bus.setMute = function (enable) {
+  			muteNode.gain.value = enable ? 0 : 1;
+  		};
+  		/** @param {boolean} enable */
+  		bus.setSoloMute = function (enable) {
+  			soloNode.gain.value = enable ? 0 : 1;
+  		};
+  		bus.clear = function () {
+  			bus.getInputNode().disconnect();
+  			bus.getOutputNode().disconnect();
+  		};
+  		buses.push(bus);
+  		return bus;
+  	}
+  	/**
+  	 * @param {number} index
+  	 * @return {?GodotBus}
+  	 */
+  	function getBus(index) {
+  		return buses[index] ?? null;
   	}
   
   	/**
-  	 * Deletes a `Sample` based on the id.
-  	 * @param {string} id `Sample` id to delete
-  	 * @returns {void}
+  	 * @param {number} bus
+  	 * @return {!GodotVolumeMixer}
   	 */
-  	static delete(id) {
-  		GodotAudio.samples.delete(id);
-  	}
-  
-  	/**
-  	 * `Sample` constructor.
-  	 * @param {SampleParams} params Base params
-  	 * @param {SampleOptions | undefined} options Optional params.
-  	 */
-  	constructor(params, options = {}) {
-  		/** @type {string} */
-  		this.id = params.id;
-  		/** @type {AudioBuffer} */
-  		this._audioBuffer = null;
-  		/** @type {number} */
-  		this.numberOfChannels = options.numberOfChannels ?? 2;
-  		/** @type {number} */
-  		this.sampleRate = options.sampleRate ?? 44100;
-  		/** @type {LoopMode} */
-  		this.loopMode = options.loopMode ?? 'disabled';
-  		/** @type {number} */
-  		this.loopBegin = options.loopBegin ?? 0;
-  		/** @type {number} */
-  		this.loopEnd = options.loopEnd ?? 0;
-  
-  		this.setAudioBuffer(params.audioBuffer);
-  	}
-  
-  	/**
-  	 * Gets the audio buffer of the sample.
-  	 * @returns {AudioBuffer}
-  	 */
-  	getAudioBuffer() {
-  		return this._duplicateAudioBuffer();
-  	}
-  
-  	/**
-  	 * Sets the audio buffer of the sample.
-  	 * @param {AudioBuffer} val The audio buffer to set.
-  	 * @returns {void}
-  	 */
-  	setAudioBuffer(val) {
-  		this._audioBuffer = val;
-  	}
-  
-  	/**
-  	 * Clears the current sample.
-  	 * @returns {void}
-  	 */
-  	clear() {
-  		this.setAudioBuffer(null);
-  		GodotAudio.Sample.delete(this.id);
-  	}
-  
-  	/**
-  	 * Returns a duplicate of the stored audio buffer.
-  	 * @returns {AudioBuffer}
-  	 */
-  	_duplicateAudioBuffer() {
-  		if (this._audioBuffer == null) {
-  			throw new Error('couldn\'t duplicate a null audioBuffer');
-  		}
-  		/** @type {Array<Float32Array>} */
-  		const channels = new Array(this._audioBuffer.numberOfChannels);
-  		for (let i = 0; i < this._audioBuffer.numberOfChannels; i++) {
-  			const channel = new Float32Array(this._audioBuffer.getChannelData(i));
-  			channels[i] = channel;
-  		}
-  		const buffer = GodotAudio.ctx.createBuffer(
-  			this.numberOfChannels,
-  			this._audioBuffer.length,
-  			this._audioBuffer.sampleRate
-  		);
-  		for (let i = 0; i < channels.length; i++) {
-  			buffer.copyToChannel(channels[i], i, 0);
-  		}
-  		return buffer;
-  	}
-  },
-  SampleNodeBus:class SampleNodeBus {
-  	/**
-  	 * Creates a new `SampleNodeBus`.
-  	 * @param {Bus} bus The bus related to the new `SampleNodeBus`.
-  	 * @returns {SampleNodeBus}
-  	 */
-  	static create(bus) {
-  		return new GodotAudio.SampleNodeBus(bus);
-  	}
-  
-  	/**
-  	 * `SampleNodeBus` constructor.
-  	 * @param {Bus} bus The bus related to the new `SampleNodeBus`.
-  	 */
-  	constructor(bus) {
-  		const NUMBER_OF_WEB_CHANNELS = 6;
-  
-  		/** @type {Bus} */
-  		this._bus = bus;
-  
-  		/** @type {ChannelSplitterNode} */
-  		this._channelSplitter = GodotAudio.ctx.createChannelSplitter(NUMBER_OF_WEB_CHANNELS);
-  		/** @type {GainNode} */
-  		this._l = GodotAudio.ctx.createGain();
-  		/** @type {GainNode} */
-  		this._r = GodotAudio.ctx.createGain();
-  		/** @type {GainNode} */
-  		this._sl = GodotAudio.ctx.createGain();
-  		/** @type {GainNode} */
-  		this._sr = GodotAudio.ctx.createGain();
-  		/** @type {GainNode} */
-  		this._c = GodotAudio.ctx.createGain();
-  		/** @type {GainNode} */
-  		this._lfe = GodotAudio.ctx.createGain();
-  		/** @type {ChannelMergerNode} */
-  		this._channelMerger = GodotAudio.ctx.createChannelMerger(NUMBER_OF_WEB_CHANNELS);
-  
-  		this._channelSplitter
-  			.connect(this._l, GodotAudio.WebChannel.CHANNEL_L)
-  			.connect(
-  				this._channelMerger,
-  				GodotAudio.WebChannel.CHANNEL_L,
-  				GodotAudio.WebChannel.CHANNEL_L
-  			);
-  		this._channelSplitter
-  			.connect(this._r, GodotAudio.WebChannel.CHANNEL_R)
-  			.connect(
-  				this._channelMerger,
-  				GodotAudio.WebChannel.CHANNEL_L,
-  				GodotAudio.WebChannel.CHANNEL_R
-  			);
-  		this._channelSplitter
-  			.connect(this._sl, GodotAudio.WebChannel.CHANNEL_SL)
-  			.connect(
-  				this._channelMerger,
-  				GodotAudio.WebChannel.CHANNEL_L,
-  				GodotAudio.WebChannel.CHANNEL_SL
-  			);
-  		this._channelSplitter
-  			.connect(this._sr, GodotAudio.WebChannel.CHANNEL_SR)
-  			.connect(
-  				this._channelMerger,
-  				GodotAudio.WebChannel.CHANNEL_L,
-  				GodotAudio.WebChannel.CHANNEL_SR
-  			);
-  		this._channelSplitter
-  			.connect(this._c, GodotAudio.WebChannel.CHANNEL_C)
-  			.connect(
-  				this._channelMerger,
-  				GodotAudio.WebChannel.CHANNEL_L,
-  				GodotAudio.WebChannel.CHANNEL_C
-  			);
-  		this._channelSplitter
-  			.connect(this._lfe, GodotAudio.WebChannel.CHANNEL_L)
-  			.connect(
-  				this._channelMerger,
-  				GodotAudio.WebChannel.CHANNEL_L,
-  				GodotAudio.WebChannel.CHANNEL_LFE
-  			);
-  
-  		this._channelMerger.connect(this._bus.getInputNode());
-  	}
-  
-  	/**
-  	 * Returns the input node.
-  	 * @returns {AudioNode}
-  	 */
-  	getInputNode() {
-  		return this._channelSplitter;
-  	}
-  
-  	/**
-  	 * Returns the output node.
-  	 * @returns {AudioNode}
-  	 */
-  	getOutputNode() {
-  		return this._channelMerger;
-  	}
-  
-  	/**
-  	 * Sets the volume for each (split) channel.
-  	 * @param {Float32Array} volume Volume array from the engine for each channel.
-  	 * @returns {void}
-  	 */
-  	setVolume(volume) {
-  		if (volume.length !== GodotAudio.MAX_VOLUME_CHANNELS) {
-  			throw new Error(
-  				`Volume length isn't "${GodotAudio.MAX_VOLUME_CHANNELS}", is ${volume.length} instead`
-  			);
-  		}
-  		this._l.gain.value = volume[GodotAudio.GodotChannel.CHANNEL_L] ?? 0;
-  		this._r.gain.value = volume[GodotAudio.GodotChannel.CHANNEL_R] ?? 0;
-  		this._sl.gain.value = volume[GodotAudio.GodotChannel.CHANNEL_SL] ?? 0;
-  		this._sr.gain.value = volume[GodotAudio.GodotChannel.CHANNEL_SR] ?? 0;
-  		this._c.gain.value = volume[GodotAudio.GodotChannel.CHANNEL_C] ?? 0;
-  		this._lfe.gain.value = volume[GodotAudio.GodotChannel.CHANNEL_LFE] ?? 0;
-  	}
-  
-  	/**
-  	 * Clears the current `SampleNodeBus` instance.
-  	 * @returns {void}
-  	 */
-  	clear() {
-  		this._bus = null;
-  		this._channelSplitter.disconnect();
-  		this._channelSplitter = null;
-  		this._l.disconnect();
-  		this._l = null;
-  		this._r.disconnect();
-  		this._r = null;
-  		this._sl.disconnect();
-  		this._sl = null;
-  		this._sr.disconnect();
-  		this._sr = null;
-  		this._c.disconnect();
-  		this._c = null;
-  		this._lfe.disconnect();
-  		this._lfe = null;
-  		this._channelMerger.disconnect();
-  		this._channelMerger = null;
-  	}
-  },
-  sampleNodes:null,
-  SampleNode:class SampleNode {
-  	/**
-  	 * Returns a `SampleNode`.
-  	 * @param {string} id Id of the `SampleNode`.
-  	 * @returns {SampleNode}
-  	 * @throws {ReferenceError} When no `SampleNode` is not found
-  	 */
-  	static getSampleNode(id) {
-  		if (!GodotAudio.sampleNodes.has(id)) {
-  			throw new ReferenceError(`Could not find sample node "${id}"`);
-  		}
-  		return GodotAudio.sampleNodes.get(id);
-  	}
-  
-  	/**
-  	 * Returns a `SampleNode`, returns null if not found.
-  	 * @param {string} id Id of the SampleNode.
-  	 * @returns {SampleNode?}
-  	 */
-  	static getSampleNodeOrNull(id) {
-  		return GodotAudio.sampleNodes.get(id) ?? null;
-  	}
-  
-  	/**
-  	 * Stops a `SampleNode` by id.
-  	 * @param {string} id Id of the `SampleNode` to stop.
-  	 * @returns {void}
-  	 */
-  	static stopSampleNode(id) {
-  		const sampleNode = GodotAudio.SampleNode.getSampleNodeOrNull(id);
-  		if (sampleNode == null) {
-  			return;
-  		}
-  		sampleNode.stop();
-  	}
-  
-  	/**
-  	 * Pauses the `SampleNode` by id.
-  	 * @param {string} id Id of the `SampleNode` to pause.
-  	 * @param {boolean} enable State of the pause
-  	 * @returns {void}
-  	 */
-  	static pauseSampleNode(id, enable) {
-  		const sampleNode = GodotAudio.SampleNode.getSampleNodeOrNull(id);
-  		if (sampleNode == null) {
-  			return;
-  		}
-  		sampleNode.pause(enable);
-  	}
-  
-  	/**
-  	 * Creates a `SampleNode` based on the params. Will register the `SampleNode` to
-  	 * the `GodotAudio.sampleNodes` regisery.
-  	 * @param {SampleNodeParams} params Base params.
-  	 * @param {SampleNodeOptions | undefined} options Optional params.
-  	 * @returns {SampleNode}
-  	 */
-  	static create(params, options = {}) {
-  		const sampleNode = new GodotAudio.SampleNode(params, options);
-  		GodotAudio.sampleNodes.set(params.id, sampleNode);
-  		return sampleNode;
-  	}
-  
-  	/**
-  	 * Deletes a `SampleNode` based on the id.
-  	 * @param {string} id Id of the `SampleNode` to delete.
-  	 * @returns {void}
-  	 */
-  	static delete(id) {
-  		GodotAudio.deleteSampleNode(id);
-  	}
-  
-  	/**
-  	 * @param {SampleNodeParams} params Base params
-  	 * @param {SampleNodeOptions | undefined} options Optional params.
-  	 */
-  	constructor(params, options = {}) {
-  		/** @type {string} */
-  		this.id = params.id;
-  		/** @type {string} */
-  		this.streamObjectId = params.streamObjectId;
-  		/** @type {number} */
-  		this.offset = options.offset ?? 0;
-  		/** @type {number} */
-  		this._playbackPosition = options.offset;
-  		/** @type {number} */
-  		this.startTime = options.startTime ?? 0;
-  		/** @type {boolean} */
-  		this.isPaused = false;
-  		/** @type {boolean} */
-  		this.isStarted = false;
-  		/** @type {boolean} */
-  		this.isCanceled = false;
-  		/** @type {number} */
-  		this.pauseTime = 0;
-  		/** @type {number} */
-  		this._playbackRate = 44100;
-  		/** @type {LoopMode} */
-  		this.loopMode = options.loopMode ?? this.getSample().loopMode ?? 'disabled';
-  		/** @type {number} */
-  		this._pitchScale = options.pitchScale ?? 1;
-  		/** @type {number} */
-  		this._sourceStartTime = 0;
-  		/** @type {Map<Bus, SampleNodeBus>} */
-  		this._sampleNodeBuses = new Map();
-  		/** @type {AudioBufferSourceNode | null} */
-  		this._source = GodotAudio.ctx.createBufferSource();
-  
-  		this._onended = null;
-  		/** @type {AudioWorkletNode | null} */
-  		this._positionWorklet = null;
-  
-  		this.setPlaybackRate(options.playbackRate ?? 44100);
-  		this._source.buffer = this.getSample().getAudioBuffer();
-  
-  		this._addEndedListener();
-  
-  		const bus = GodotAudio.Bus.getBus(params.busIndex);
-  		const sampleNodeBus = this.getSampleNodeBus(bus);
-  		sampleNodeBus.setVolume(options.volume);
-  
-  		this.connectPositionWorklet(options.start).catch((err) => {
-  			const newErr = new Error('Failed to create PositionWorklet.');
-  			newErr.cause = err;
-  			GodotRuntime.error(newErr);
+  	function createVolumeMixer(bus) {
+  		/** @type {!ChannelSplitterNode} */ const splitter = ctx.createChannelSplitter(NUMBER_OF_WEB_CHANNELS);
+  		/** @type {!Array<!GainNode>} */ const channels = [];
+  		/** @type {!ChannelMergerNode} */ const merger = ctx.createChannelMerger(NUMBER_OF_WEB_CHANNELS);
+  		Object.values(WebChannel).forEach((idx) => {
+  			const ch = ctx.createGain();
+  			splitter.connect(ch, idx).connect(merger, 0, idx);
+  			channels[idx] = ch;
   		});
-  	}
+  		merger.connect(getBus(bus).getInputNode());
   
-  	/**
-  	 * Gets the playback rate.
-  	 * @returns {number}
-  	 */
-  	getPlaybackRate() {
-  		return this._playbackRate;
-  	}
-  
-  	/**
-  	 * Gets the playback position.
-  	 * @returns {number}
-  	 */
-  	getPlaybackPosition() {
-  		return this._playbackPosition;
-  	}
-  
-  	/**
-  	 * Sets the playback rate.
-  	 * @param {number} val Value to set.
-  	 * @returns {void}
-  	 */
-  	setPlaybackRate(val) {
-  		this._playbackRate = val;
-  		this._syncPlaybackRate();
-  	}
-  
-  	/**
-  	 * Gets the pitch scale.
-  	 * @returns {number}
-  	 */
-  	getPitchScale() {
-  		return this._pitchScale;
-  	}
-  
-  	/**
-  	 * Sets the pitch scale.
-  	 * @param {number} val Value to set.
-  	 * @returns {void}
-  	 */
-  	setPitchScale(val) {
-  		this._pitchScale = val;
-  		this._syncPlaybackRate();
-  	}
-  
-  	/**
-  	 * Returns the linked `Sample`.
-  	 * @returns {Sample}
-  	 */
-  	getSample() {
-  		return GodotAudio.Sample.getSample(this.streamObjectId);
-  	}
-  
-  	/**
-  	 * Returns the output node.
-  	 * @returns {AudioNode}
-  	 */
-  	getOutputNode() {
-  		return this._source;
-  	}
-  
-  	/**
-  	 * Starts the `SampleNode`.
-  	 * @returns {void}
-  	 */
-  	start() {
-  		if (this.isStarted) {
-  			return;
-  		}
-  		this._resetSourceStartTime();
-  		this._source.start(this.startTime, this.offset);
-  		this.isStarted = true;
-  	}
-  
-  	/**
-  	 * Stops the `SampleNode`.
-  	 * @returns {void}
-  	 */
-  	stop() {
-  		this.clear();
-  	}
-  
-  	/**
-  	 * Restarts the `SampleNode`.
-  	 */
-  	restart() {
-  		this.isPaused = false;
-  		this.pauseTime = 0;
-  		this._resetSourceStartTime();
-  		this._restart();
-  	}
-  
-  	/**
-  	 * Pauses the `SampleNode`.
-  	 * @param {boolean} [enable=true] State of the pause.
-  	 * @returns {void}
-  	 */
-  	pause(enable = true) {
-  		if (enable) {
-  			this._pause();
-  			return;
-  		}
-  
-  		this._unpause();
-  	}
-  
-  	/**
-  	 * Connects an AudioNode to the output node of this `SampleNode`.
-  	 * @param {AudioNode} node AudioNode to connect.
-  	 * @returns {void}
-  	 */
-  	connect(node) {
-  		return this.getOutputNode().connect(node);
-  	}
-  
-  	/**
-  	 * Sets the volumes of the `SampleNode` for each buses passed in parameters.
-  	 * @param {Array<Bus>} buses
-  	 * @param {Float32Array} volumes
-  	 */
-  	setVolumes(buses, volumes) {
-  		for (let busIdx = 0; busIdx < buses.length; busIdx++) {
-  			const sampleNodeBus = this.getSampleNodeBus(buses[busIdx]);
-  			sampleNodeBus.setVolume(
-  				volumes.slice(
-  					busIdx * GodotAudio.MAX_VOLUME_CHANNELS,
-  					(busIdx * GodotAudio.MAX_VOLUME_CHANNELS) + GodotAudio.MAX_VOLUME_CHANNELS
-  				)
-  			);
-  		}
-  	}
-  
-  	/**
-  	 * Returns the SampleNodeBus based on the bus in parameters.
-  	 * @param {Bus} bus Bus to get the SampleNodeBus from.
-  	 * @returns {SampleNodeBus}
-  	 */
-  	getSampleNodeBus(bus) {
-  		if (!this._sampleNodeBuses.has(bus)) {
-  			const sampleNodeBus = GodotAudio.SampleNodeBus.create(bus);
-  			this._sampleNodeBuses.set(bus, sampleNodeBus);
-  			this._source.connect(sampleNodeBus.getInputNode());
-  		}
-  		return this._sampleNodeBuses.get(bus);
-  	}
-  
-  	/**
-  	 * Sets up and connects the source to the GodotPositionReportingProcessor
-  	 * If the worklet module is not loaded in, it will be added
-  	 */
-  	async connectPositionWorklet(start) {
-  		await GodotAudio.audioPositionWorkletPromise;
-  		if (this.isCanceled) {
-  			return;
-  		}
-  		this._source.connect(this.getPositionWorklet());
-  		if (start) {
-  			this.start();
-  		}
-  	}
-  
-  	/**
-  	 * Get a AudioWorkletProcessor
-  	 * @returns {AudioWorkletNode}
-  	 */
-  	getPositionWorklet() {
-  		if (this._positionWorklet != null) {
-  			return this._positionWorklet;
-  		}
-  		if (GodotAudio.audioPositionWorkletNodes.length > 0) {
-  			this._positionWorklet = GodotAudio.audioPositionWorkletNodes.pop();
-  		} else {
-  			this._positionWorklet = new AudioWorkletNode(
-  				GodotAudio.ctx,
-  				'godot-position-reporting-processor'
-  			);
-  		}
-  		this._playbackPosition = this.offset;
-  		this._positionWorklet.port.onmessage = (event) => {
-  			switch (event.data['type']) {
-  			case 'position':
-  				this._playbackPosition = (parseInt(event.data.data, 10) / this.getSample().sampleRate) + this.offset;
-  				break;
-  			default:
-  				// Do nothing.
-  			}
-  		};
-  
-  		const resetParameter = this._positionWorklet.parameters.get('reset');
-  		resetParameter.setValueAtTime(1, GodotAudio.ctx.currentTime);
-  		resetParameter.setValueAtTime(0, GodotAudio.ctx.currentTime + 1);
-  
-  		return this._positionWorklet;
-  	}
-  
-  	/**
-  	 * Clears the `SampleNode`.
-  	 * @returns {void}
-  	 */
-  	clear() {
-  		this.isCanceled = true;
-  		this.isPaused = false;
-  		this.pauseTime = 0;
-  
-  		if (this._source != null) {
-  			this._source.removeEventListener('ended', this._onended);
-  			this._onended = null;
-  			if (this.isStarted) {
-  				this._source.stop();
-  			}
-  			this._source.disconnect();
-  			this._source = null;
-  		}
-  
-  		for (const sampleNodeBus of this._sampleNodeBuses.values()) {
-  			sampleNodeBus.clear();
-  		}
-  		this._sampleNodeBuses.clear();
-  
-  		if (this._positionWorklet) {
-  			this._positionWorklet.disconnect();
-  			this._positionWorklet.port.onmessage = null;
-  			GodotAudio.audioPositionWorkletNodes.push(this._positionWorklet);
-  			this._positionWorklet = null;
-  		}
-  
-  		GodotAudio.SampleNode.delete(this.id);
-  	}
-  
-  	/**
-  	 * Resets the source start time
-  	 * @returns {void}
-  	 */
-  	_resetSourceStartTime() {
-  		this._sourceStartTime = GodotAudio.ctx.currentTime;
-  	}
-  
-  	/**
-  	 * Syncs the `AudioNode` playback rate based on the `SampleNode` playback rate and pitch scale.
-  	 * @returns {void}
-  	 */
-  	_syncPlaybackRate() {
-  		this._source.playbackRate.value = this.getPlaybackRate() * this.getPitchScale();
-  	}
-  
-  	/**
-  	 * Restarts the `SampleNode`.
-  	 * Honors `isPaused` and `pauseTime`.
-  	 * @returns {void}
-  	 */
-  	_restart() {
-  		if (this._source != null) {
-  			this._source.disconnect();
-  		}
-  		this._source = GodotAudio.ctx.createBufferSource();
-  		this._source.buffer = this.getSample().getAudioBuffer();
-  
-  		// Make sure that we connect the new source to the sample node bus.
-  		for (const sampleNodeBus of this._sampleNodeBuses.values()) {
-  			this.connect(sampleNodeBus.getInputNode());
-  		}
-  
-  		this._addEndedListener();
-  		const pauseTime = this.isPaused
-  			? this.pauseTime
-  			: 0;
-  		if (this._positionWorklet != null) {
-  			this._positionWorklet.port.postMessage({ type: 'clear' });
-  			this._source.connect(this._positionWorklet);
-  		}
-  		this._source.start(this.startTime, this.offset + pauseTime);
-  		this.isStarted = true;
-  	}
-  
-  	/**
-  	 * Pauses the `SampleNode`.
-  	 * @returns {void}
-  	 */
-  	_pause() {
-  		if (!this.isStarted) {
-  			return;
-  		}
-  		// 2dog: skip nodes cleared by AudioContext shutdown.
-  		if (GodotAudio.ctx == null || this._source == null) {
-  			return;
-  		}
-  		this.isPaused = true;
-  		this.pauseTime = (GodotAudio.ctx.currentTime - this._sourceStartTime) / this.getPlaybackRate();
-  		this._source.stop();
-  	}
-  
-  	/**
-  	 * Unpauses the `SampleNode`.
-  	 * @returns {void}
-  	 */
-  	_unpause() {
-  		this._restart();
-  		this.isPaused = false;
-  		this.pauseTime = 0;
-  	}
-  
-  	/**
-  	 * Adds an "ended" listener to the source node to repeat it if necessary.
-  	 * @returns {void}
-  	 */
-  	_addEndedListener() {
-  		if (this._onended != null) {
-  			this._source.removeEventListener('ended', this._onended);
-  		}
-  
-  		/** @type {SampleNode} */
-  		// eslint-disable-next-line consistent-this
-  		const self = this;
-  		this._onended = (_) => {
-  			if (self.isPaused) {
+  		const node = {};
+  		/** @return {!AudioNode} */ node.getInputNode = () => splitter;
+  		/** @return {!AudioNode} */ node.getOutputNode = () => merger;
+  		/** @param {!Float32Array} volume */
+  		node.setVolume = function (volume) {
+  			if (volume.length !== MAX_VOLUME_CHANNELS) {
+  				GodotRuntime.error(`Volume length isn't "${MAX_VOLUME_CHANNELS}", is ${volume.length} instead`);
   				return;
   			}
-  
-  			switch (self.getSample().loopMode) {
-  			case 'disabled':
-  				self.stop();
-  				break;
-  			case 'forward':
-  			case 'backward':
-  				self.restart();
-  				break;
-  			default:
-  				// do nothing
-  			}
+  			channels[WebChannel.CHANNEL_L].gain.value = volume[GodotChannel.CHANNEL_L] ?? 0;
+  			channels[WebChannel.CHANNEL_R].gain.value = volume[GodotChannel.CHANNEL_R] ?? 0;
+  			channels[WebChannel.CHANNEL_SL].gain.value = volume[GodotChannel.CHANNEL_SL] ?? 0;
+  			channels[WebChannel.CHANNEL_SR].gain.value = volume[GodotChannel.CHANNEL_SR] ?? 0;
+  			channels[WebChannel.CHANNEL_C].gain.value = volume[GodotChannel.CHANNEL_C] ?? 0;
+  			channels[WebChannel.CHANNEL_LFE].gain.value = volume[GodotChannel.CHANNEL_LFE] ?? 0;
   		};
-  		this._source.addEventListener('ended', this._onended);
+  		node.clear = function () {
+  			splitter.disconnect();
+  			channels.forEach((ch) => {
+  				ch.disconnect();
+  			});
+  			merger.disconnect();
+  		};
+  		return node;
   	}
-  },
-  deleteSampleNode:(pSampleNodeId) => {
-  			GodotAudio.sampleNodes.delete(pSampleNodeId);
-  			if (GodotAudio.sampleFinishedCallback == null) {
+  	/**
+  	 * @param {string} streamId
+  	 * @param {!AudioBuffer} sourceBuffer
+  	 * @param {{
+  	 *   loopMode: (LoopMode|undefined),
+  	 *   loopBegin: (number|undefined),
+  	 *   loopEnd: (number|undefined),
+  	 * }=} options
+  	 * @return {!GodotStream}
+  	 */
+  	function createStream(streamId, sourceBuffer, options = {}) {
+  		const stream = {
+  			/** @type {LoopMode} */ loopMode: options.loopMode ?? LoopMode.DISABLED,
+  			/** @type {number} */ loopBegin: options.loopBegin ?? 0,
+  			/** @type {number} */ loopEnd: options.loopEnd ?? 0,
+  			/** @type {number} */ length: sourceBuffer.length,
+  		};
+  		/**
+  		 * The same AudioBuffer can be used by multiple AudioBufferSourceNodes.
+  		 * @return {!AudioBuffer}
+  		 */
+  		stream.getBuffer = function () {
+  			return sourceBuffer;
+  		};
+  		streams.set(streamId, stream);
+  		return stream;
+  	}
+  	/**
+  	 * @param {string} id
+  	 * @return {!GodotStream}
+  	 */
+  	function getStream(id) {
+  		return streams.get(id) ?? null;
+  	}
+  	/** @param {string} id */
+  	function removeStream(id) {
+  		streams.delete(id);
+  	}
+  
+  	/**
+  	 * @param {string} playbackId
+  	 * @return {!GodotPlayback}
+  	 */
+  	function createPlayback(playbackId, streamId) {
+  		/** @type {number} */ const sampleRate = ctx.sampleRate;
+  		const output = /** @struct */ {
+  			/** @type {!Map<number, GodotVolumeMixer|null>} */
+  			mixers: new Map(),
+  			/** @type {!Float32Array} */
+  			volumes: new Float32Array(0),
+  		};
+  		const {
+  			/** @type {number} */ length,
+  			/** @type {LoopMode} */ loopMode,
+  			/** @type {number} */ loopBegin,
+  			/** @type {number} */ loopEnd,
+  		} = getStream(streamId);
+  		/** @type {boolean} */ const looping = loopMode !== LoopMode.DISABLED;
+  		/** @type {boolean} */ let started = false;
+  		/** @type {boolean} */ let paused = false;
+  		/** @type {number} */ let processed = 0;
+  		/** @type {number} */ let pitchScale = 1;
+  		/** @type {?AudioBufferSourceNode} */ let source = null;
+  		/** @type {?AudioWorkletNode} */ let worklet = null;
+  		/** @type {number} */ let workletId = 0;
+  
+  		const node = {};
+  		function attachWorklet() {
+  			if (!source) {
+  				return; // Already stopped.
+  			}
+  			if (audioPositionWorkletNodes.length > 0) {
+  				worklet = audioPositionWorkletNodes.pop();
+  			} else {
+  				worklet = new AudioWorkletNode(/** @type {!AudioContext} */ (ctx), 'godot-position-reporting-processor');
+  			}
+  			const end = loopEnd ? Math.min(loopEnd, length) : length;
+  			worklet.port.onmessage = (event) => {
+  				const [id, data] = event.data;
+  				if (id != workletId) {
+  					return;
+  				}
+  				processed += data;
+  				if (processed > end) {
+  					processed -= end;
+  					if (looping) {
+  						processed += loopBegin;
+  					}
+  				}
+  			};
+  			worklet.parameters.get('id').setValueAtTime(workletId, ctx.currentTime);
+  			worklet.parameters.get('scale').setValueAtTime(paused ? 0 : pitchScale, ctx.currentTime);
+  			source.connect(worklet);
+  		}
+  		/** @param {!Array<number>} newBuses */
+  		function compareOutputs(newBuses) {
+  			const keys = Array.from(output.mixers.keys());
+  			if (keys.length != newBuses.length) {
+  				return false;
+  			}
+  			return newBuses.find((b) => !keys.includes(b)) === undefined;
+  		}
+  		/**
+  		 * @param {!Array<number>} newBuses
+  		 * @param {!Float32Array} volumes
+  		 */
+  		function setVolumes(newBuses, volumes) {
+  			if (!compareOutputs(newBuses)) {
+  				for (const mixer of output.mixers.values()) {
+  					if (!mixer) {
+  						continue;
+  					}
+  					if (source) {
+  						source.disconnect(mixer.getInputNode());
+  					}
+  					mixer.clear();
+  				}
+  				output.mixers.clear();
+  			}
+  			output.volumes = volumes;
+  			for (let idx = 0; idx < newBuses.length; idx++) {
+  				const bus = newBuses[idx];
+  				let mixer = output.mixers.get(bus);
+  				if (!mixer) {
+  					mixer = createVolumeMixer(bus);
+  					if (source) {
+  						source.connect(mixer.getInputNode());
+  					}
+  					output.mixers.set(bus, mixer);
+  				}
+  				const size = MAX_VOLUME_CHANNELS;
+  				mixer.setVolume(volumes.slice(idx * size, (idx * size) + size));
+  			}
+  		}
+  		function clearSource() {
+  			if (source) {
+  				source.onended = null;
+  				source.stop();
+  				source.disconnect();
+  				source = null;
+  			}
+  			output.mixers.forEach(function (mixer, key, map) {
+  				if (mixer) {
+  					if (source) {
+  						source.disconnect(mixer.getInputNode());
+  					}
+  					mixer.clear();
+  				}
+  				map.set(key, null);
+  			});
+  			if (worklet) {
+  				worklet.disconnect();
+  				worklet.port.onmessage = null;
+  				audioPositionWorkletNodes.push(worklet);
+  				worklet = null;
+  			}
+  			started = false;
+  			paused = false;
+  			processed = 0;
+  		}
+  		function createSource() {
+  			clearSource();
+  
+  			// Source
+  			source = ctx.createBufferSource();
+  			source.buffer = getStream(streamId).getBuffer();
+  			source.onended = (_) => {
+  				if (paused) {
+  					return;
+  				}
+  				node.stop();
+  				if (!finishedCallback) {
+  					playbacks.delete(playbackId); // Cleanup after ourselves.
+  					return;
+  				}
+  				const cstr = GodotRuntime.allocString(playbackId);
+  				finishedCallback(cstr);
+  				GodotRuntime.free(cstr);
+  			};
+  			if (looping) {
+  				source.loop = true;
+  				source.loopStart = loopBegin / sampleRate;
+  				source.loopEnd = (loopEnd ? loopEnd : length) / sampleRate;
+  			}
+  			node.setPitchScale(pitchScale);
+  			node.setVolumes(Array.from(output.mixers.keys()), output.volumes);
+  
+  			// Worklet
+  			workletId = Math.floor(Math.random() * MAX_SAFE_FLOAT32_INTEGER);
+  			if (audioPositionWorkletPromise) { // Unavailable outside secure contexts.
+  				audioPositionWorkletPromise.then(attachWorklet).catch((err) => {
+  					const newErr = new Error('Failed to create PositionWorklet.');
+  					newErr.cause = err;
+  					GodotRuntime.error(newErr);
+  				});
+  			}
+  		}
+  		/** @param {number} startPosition */
+  		function start(startPosition) {
+  			if (started) {
   				return;
   			}
-  			const sampleNodeIdPtr = GodotRuntime.allocString(pSampleNodeId);
-  			GodotAudio.sampleFinishedCallback(sampleNodeIdPtr);
-  			GodotRuntime.free(sampleNodeIdPtr);
-  		},
-  buses:null,
-  busSolo:null,
-  Bus:class Bus {
-  	/**
-  	 * Returns the number of registered buses.
-  	 * @returns {number}
-  	 */
-  	static getCount() {
-  		return GodotAudio.buses.length;
+  			createSource();
+  			processed = startPosition * sampleRate;
+  			source.start(0, startPosition);
+  			started = true;
+  			paused = false;
+  		}
+  		/** @param {number} newPitchScale */
+  		function setPitchScale(newPitchScale) {
+  			pitchScale = newPitchScale;
+  			if (!source || paused) {
+  				return;
+  			}
+  			source.playbackRate.value = pitchScale;
+  			if (worklet) {
+  				worklet.parameters.get('scale').setValueAtTime(pitchScale, ctx.currentTime);
+  			}
+  		};
+  		/** @param {boolean} enable */
+  		function pause(enable) {
+  			if (paused == enable) {
+  				return;
+  			}
+  			paused = enable;
+  			if (!started || !source) {
+  				return;
+  			}
+  			if (enable) {
+  				source.playbackRate.value = 0;
+  				if (worklet) {
+  					worklet.parameters.get('scale').setValueAtTime(0, ctx.currentTime);
+  				}
+  			} else {
+  				setPitchScale(pitchScale);
+  			}
+  		};
+  		/** @return {number} */
+  		function getPlaybackPosition() {
+  			return processed / sampleRate;
+  		}
+  		node.stop = clearSource;
+  		node.start = start;
+  		node.pause = pause;
+  		node.setVolumes = setVolumes;
+  		node.setPitchScale = setPitchScale;
+  		node.getPlaybackPosition = getPlaybackPosition;
+  		playbacks.set(playbackId, node);
+  		return node;
   	}
-  
   	/**
-  	 * Sets the number of registered buses.
-  	 * Will delete buses if lower than the current number.
-  	 * @param {number} val Count of registered buses.
-  	 * @returns {void}
+  	 * @param {string} id
+  	 * @return {?GodotPlayback}
   	 */
-  	static setCount(val) {
-  		const buses = GodotAudio.buses;
-  		if (val === buses.length) {
+  	function getPlayback(id) {
+  		return playbacks.get(id) ?? null;
+  	}
+  	/** @param {string} id */
+  	function removePlayback(id) {
+  		const playback = playbacks.get(id) ?? null;
+  		if (playback) {
+  			playback.stop();
+  			playbacks.delete(id);
+  		}
+  	}
+  	/** @param {number} count */
+  	function setBusCount(count) {
+  		if (count < 1) {
+  			GodotRuntime.error('Invalid bus index, driver bug');
   			return;
   		}
-  
-  		if (val < buses.length) {
+  		if (count === buses.length) {
+  			return;
+  		}
+  		if (count < buses.length) {
   			// TODO: what to do with nodes connected to the deleted buses?
-  			const deletedBuses = buses.slice(val);
+  			const deletedBuses = buses.slice(count);
   			for (let i = 0; i < deletedBuses.length; i++) {
   				const deletedBus = deletedBuses[i];
   				deletedBus.clear();
   			}
-  			GodotAudio.buses = buses.slice(0, val);
+  			buses = buses.slice(0, count);
   			return;
   		}
-  
-  		for (let i = GodotAudio.buses.length; i < val; i++) {
-  			GodotAudio.Bus.create();
+  		for (let i = buses.length; i < count; i++) {
+  			const bus = createBus();
+  			if (i === 0) {
+  				bus.setSend(null);
+  			} else {
+  				bus.setSend(getBus(0));
+  			}
   		}
   	}
-  
   	/**
-  	 * Returns a `Bus` based on it's index number.
-  	 * @param {number} index
-  	 * @returns {Bus}
-  	 * @throws {ReferenceError} If the index value is outside the registry.
+  	 * @param {number} fromIndex
+  	 * @param {number} toIndex
   	 */
-  	static getBus(index) {
-  		if (index < 0 || index >= GodotAudio.buses.length) {
-  			throw new ReferenceError(`invalid bus index "${index}"`);
-  		}
-  		return GodotAudio.buses[index];
-  	}
-  
-  	/**
-  	 * Returns a `Bus` based on it's index number. Returns null if it doesn't exist.
-  	 * @param {number} index
-  	 * @returns {Bus?}
-  	 */
-  	static getBusOrNull(index) {
-  		if (index < 0 || index >= GodotAudio.buses.length) {
-  			return null;
-  		}
-  		return GodotAudio.buses[index];
-  	}
-  
-  	/**
-  	 * Move a bus from an index to another.
-  	 * @param {number} fromIndex From index
-  	 * @param {number} toIndex To index
-  	 * @returns {void}
-  	 */
-  	static move(fromIndex, toIndex) {
-  		const movedBus = GodotAudio.Bus.getBusOrNull(fromIndex);
-  		if (movedBus == null) {
+  	function moveBus(fromIndex, toIndex) {
+  		if (fromIndex < 1 || toIndex < 1) {
+  			GodotRuntime.error('Invalid bus index, driver bug');
   			return;
   		}
-  		const buses = GodotAudio.buses.filter((_, i) => i !== fromIndex);
+  		const movedBus = getBus(fromIndex);
+  		if (!movedBus) {
+  			return;
+  		}
+  		const newBuses = buses.filter((_, i) => i !== fromIndex);
   		// Inserts at index.
-  		buses.splice(toIndex - 1, 0, movedBus);
-  		GodotAudio.buses = buses;
+  		newBuses.splice(toIndex - 1, 0, movedBus);
+  		buses = newBuses;
   	}
-  
-  	/**
-  	 * Adds a new bus at the specified index.
-  	 * @param {number} index Index to add a new bus.
-  	 * @returns {void}
-  	 */
-  	static addAt(index) {
-  		const newBus = GodotAudio.Bus.create();
-  		if (index !== newBus.getId()) {
-  			GodotAudio.Bus.move(newBus.getId(), index);
+  	/** @param {number} index */
+  	function addBusAt(index) {
+  		if (index < 1) {
+  			GodotRuntime.error('Invalid bus index, driver bug');
+  			return;
   		}
-  	}
-  
-  	/**
-  	 * Creates a `Bus` and registers it.
-  	 * @returns {Bus}
-  	 */
-  	static create() {
-  		const newBus = new GodotAudio.Bus();
-  		const isFirstBus = GodotAudio.buses.length === 0;
-  		GodotAudio.buses.push(newBus);
-  		if (isFirstBus) {
-  			newBus.setSend(null);
+  		const bus = createBus();
+  		if (index !== bus.getId()) {
+  			moveBus(bus.getId(), index);
+  		}
+  		if (bus.getId() === 0) {
+  			bus.setSend(null);
   		} else {
-  			newBus.setSend(GodotAudio.Bus.getBus(0));
-  		}
-  		return newBus;
-  	}
-  
-  	/**
-  	 * `Bus` constructor.
-  	 */
-  	constructor() {
-  		/** @type {Set<SampleNode>} */
-  		this._sampleNodes = new Set();
-  		/** @type {boolean} */
-  		this.isSolo = false;
-  		/** @type {Bus?} */
-  		this._send = null;
-  
-  		/** @type {GainNode} */
-  		this._gainNode = GodotAudio.ctx.createGain();
-  		/** @type {GainNode} */
-  		this._soloNode = GodotAudio.ctx.createGain();
-  		/** @type {GainNode} */
-  		this._muteNode = GodotAudio.ctx.createGain();
-  
-  		this._gainNode
-  			.connect(this._soloNode)
-  			.connect(this._muteNode);
-  	}
-  
-  	/**
-  	 * Returns the current id of the bus (its index).
-  	 * @returns {number}
-  	 */
-  	getId() {
-  		return GodotAudio.buses.indexOf(this);
-  	}
-  
-  	/**
-  	 * Returns the bus volume db value.
-  	 * @returns {number}
-  	 */
-  	getVolumeDb() {
-  		return GodotAudio.linear_to_db(this._gainNode.gain.value);
-  	}
-  
-  	/**
-  	 * Sets the bus volume db value.
-  	 * @param {number} val Value to set
-  	 * @returns {void}
-  	 */
-  	setVolumeDb(val) {
-  		const linear = GodotAudio.db_to_linear(val);
-  		if (isFinite(linear)) {
-  			this._gainNode.gain.value = linear;
+  			bus.setSend(getBus(0));
   		}
   	}
-  
-  	/**
-  	 * Returns the "send" bus.
-  	 * If null, this bus sends its contents directly to the output.
-  	 * If not null, this bus sends its contents to another bus.
-  	 * @returns {Bus?}
-  	 */
-  	getSend() {
-  		return this._send;
-  	}
-  
-  	/**
-  	 * Sets the "send" bus.
-  	 * If null, this bus sends its contents directly to the output.
-  	 * If not null, this bus sends its contents to another bus.
-  	 *
-  	 * **Note:** if null, `getId()` must be equal to 0. Otherwise, it will throw.
-  	 * @param {Bus?} val
-  	 * @returns {void}
-  	 * @throws {Error} When val is `null` and `getId()` isn't equal to 0
-  	 */
-  	setSend(val) {
-  		this._send = val;
-  		if (val == null) {
-  			if (this.getId() == 0) {
-  				this.getOutputNode().connect(GodotAudio.ctx.destination);
-  				return;
-  			}
-  			throw new Error(
-  				`Cannot send to "${val}" without the bus being at index 0 (current index: ${this.getId()})`
-  			);
-  		}
-  		this.connect(val);
-  	}
-  
-  	/**
-  	 * Returns the input node of the bus.
-  	 * @returns {AudioNode}
-  	 */
-  	getInputNode() {
-  		return this._gainNode;
-  	}
-  
-  	/**
-  	 * Returns the output node of the bus.
-  	 * @returns {AudioNode}
-  	 */
-  	getOutputNode() {
-  		return this._muteNode;
-  	}
-  
-  	/**
-  	 * Sets the mute status of the bus.
-  	 * @param {boolean} enable
-  	 */
-  	mute(enable) {
-  		this._muteNode.gain.value = enable ? 0 : 1;
-  	}
-  
-  	/**
-  	 * Sets the solo status of the bus.
-  	 * @param {boolean} enable
-  	 */
-  	solo(enable) {
-  		if (this.isSolo === enable) {
+  	/** @param {number} index */
+  	function removeBus(index) {
+  		if (index < 1) {
+  			GodotRuntime.error('Invalid bus index, driver bug');
   			return;
   		}
-  
-  		if (enable) {
-  			if (GodotAudio.busSolo != null && GodotAudio.busSolo !== this) {
-  				GodotAudio.busSolo._disableSolo();
-  			}
-  			this._enableSolo();
+  		const bus = getBus(index);
+  		if (!bus) {
   			return;
   		}
-  
-  		this._disableSolo();
+  		bus.clear();
+  		buses = buses.filter((v) => v !== bus);
   	}
-  
   	/**
-  	 * Wrapper to simply add a sample node to the bus.
-  	 * @param {SampleNode} sampleNode `SampleNode` to remove
-  	 * @returns {void}
+  	 * @param {number} busIndex
+  	 * @param {boolean} enable
   	 */
-  	addSampleNode(sampleNode) {
-  		this._sampleNodes.add(sampleNode);
-  		sampleNode.getOutputNode().connect(this.getInputNode());
-  	}
-  
-  	/**
-  	 * Wrapper to simply remove a sample node from the bus.
-  	 * @param {SampleNode} sampleNode `SampleNode` to remove
-  	 * @returns {void}
-  	 */
-  	removeSampleNode(sampleNode) {
-  		this._sampleNodes.delete(sampleNode);
-  		sampleNode.getOutputNode().disconnect();
-  	}
-  
-  	/**
-  	 * Wrapper to simply connect to another bus.
-  	 * @param {Bus} bus
-  	 * @returns {void}
-  	 */
-  	connect(bus) {
-  		if (bus == null) {
-  			throw new Error('cannot connect to null bus');
+  	function setBusSolo(busIndex, enable) {
+  		const bus = getBus(busIndex);
+  		if (!bus) {
+  			return;
   		}
-  		this.getOutputNode().disconnect();
-  		this.getOutputNode().connect(bus.getInputNode());
-  		return bus;
-  	}
-  
-  	/**
-  	 * Clears the current bus.
-  	 * @returns {void}
-  	 */
-  	clear() {
-  		GodotAudio.buses = GodotAudio.buses.filter((v) => v !== this);
-  	}
-  
-  	_syncSampleNodes() {
-  		const sampleNodes = Array.from(this._sampleNodes);
-  		for (let i = 0; i < sampleNodes.length; i++) {
-  			const sampleNode = sampleNodes[i];
-  			sampleNode.getOutputNode().disconnect();
-  			sampleNode.getOutputNode().connect(this.getInputNode());
+  		const current = busSolo;
+  		if (enable && current != bus) {
+  			busSolo = bus;
+  			bus.setSoloMute(false);
+  			buses.filter((o) => o !== bus).forEach((b) => {
+  				b.setSoloMute(true);
+  			});
+  		} else if (!enable && current == bus) {
+  			busSolo = null;
+  			buses.forEach((b) => {
+  				b.setSoloMute(false);
+  			});
   		}
   	}
-  
-  	/**
-  	 * Process to enable solo.
-  	 * @returns {void}
-  	 */
-  	_enableSolo() {
-  		this.isSolo = true;
-  		GodotAudio.busSolo = this;
-  		this._soloNode.gain.value = 1;
-  		const otherBuses = GodotAudio.buses.filter(
-  			(otherBus) => otherBus !== this
-  		);
-  		for (let i = 0; i < otherBuses.length; i++) {
-  			const otherBus = otherBuses[i];
-  			otherBus._soloNode.gain.value = 0;
-  		}
+  	function clear() {
+  		audioPositionWorkletPromise = null;
+  		playbacks.forEach((p) => p.stop());
+  		playbacks.clear();
+  		streams.clear();
+  		buses.splice(0, buses.length).forEach((b) => b.clear());
+  		audioPositionWorkletNodes.splice(0, audioPositionWorkletNodes.length);
+  		ctx = null;
   	}
-  
-  	/**
-  	 * Process to disable solo.
-  	 * @returns {void}
-  	 */
-  	_disableSolo() {
-  		this.isSolo = false;
-  		GodotAudio.busSolo = null;
-  		this._soloNode.gain.value = 1;
-  		const otherBuses = GodotAudio.buses.filter(
-  			(otherBus) => otherBus !== this
-  		);
-  		for (let i = 0; i < otherBuses.length; i++) {
-  			const otherBus = otherBuses[i];
-  			otherBus._soloNode.gain.value = 1;
-  		}
-  	}
+  	const driver = /** @struct */ {
+  		setFinishedCallback,
+  		clear,
+  		// Streams
+  		createStream,
+  		getStream,
+  		removeStream,
+  		// Playbacks
+  		createPlayback,
+  		getPlayback,
+  		removePlayback,
+  		// Buses
+  		getBus,
+  		setBusSolo,
+  		setBusCount,
+  		moveBus,
+  		addBusAt,
+  		removeBus,
+  		// So they survive pre-stripping.
+  		_: { GodotBus, GodotVolumeMixer, GodotStream, GodotPlayback },
+  	};
+  	return driver;
   },
-  sampleFinishedCallback:null,
-  ctx:null,
-  input:null,
-  driver:null,
-  interval:0,
-  audioPositionWorkletPromise:null,
-  audioPositionWorkletNodes:null,
-  linear_to_db:function (linear) {
-  			// eslint-disable-next-line no-loss-of-precision
-  			return Math.log(linear) * 8.6858896380650365530225783783321;
-  		},
-  db_to_linear:function (db) {
-  			// eslint-disable-next-line no-loss-of-precision
-  			return Math.exp(db * 0.11512925464970228420089957273422);
-  		},
   init:function (mix_rate, latency, onstatechange, onlatencyupdate) {
-  			// Initialize classes static values.
-  			GodotAudio.samples = new Map();
-  			GodotAudio.sampleNodes = new Map();
-  			GodotAudio.buses = [];
-  			GodotAudio.busSolo = null;
-  			GodotAudio.audioPositionWorkletNodes = [];
-  
   			const opts = {};
   			// If mix_rate is 0, let the browser choose.
   			if (mix_rate) {
@@ -9695,8 +10208,9 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			}, 1000);
   			GodotOS.atexit(GodotAudio.close_async);
   
+  			// Initialize sample driver.
   			const path = GodotConfig.locate_file('godot.audio.position.worklet.js');
-  			GodotAudio.audioPositionWorkletPromise = ctx.audioWorklet.addModule(path);
+  			GodotAudio.sample_driver = GodotAudio.GodotSampleDriver(ctx, path);
   
   			return ctx.destination.channelCount;
   		},
@@ -9742,13 +10256,11 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   				resolve();
   				return;
   			}
-  			// 2dog: stop sample playback without callbacks into the exiting engine.
-  			// 2dog: clear stale nodes before the AudioContext closes.
-  			GodotAudio.sampleFinishedCallback = null;
-  			for (const sampleNode of GodotAudio.sampleNodes.values()) {
-  				sampleNode.clear();
+  			// Clear audio driver
+  			if (GodotAudio.sample_driver) {
+  				GodotAudio.sample_driver.clear();
+  				GodotAudio.sample_driver = null;
   			}
-  			GodotAudio.sampleNodes.clear();
   			// Remove latency callback
   			if (GodotAudio.interval) {
   				clearInterval(GodotAudio.interval);
@@ -9778,105 +10290,17 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   				resolve();
   			});
   		},
-  start_sample:function (
-  			playbackObjectId,
-  			streamObjectId,
-  			busIndex,
-  			startOptions
-  		) {
-  			// 2dog: ignore samples started after AudioContext shutdown.
-  			if (GodotAudio.ctx == null) {
-  				return;
-  			}
-  			GodotAudio.SampleNode.stopSampleNode(playbackObjectId);
-  			GodotAudio.SampleNode.create(
-  				{
-  					busIndex,
-  					id: playbackObjectId,
-  					streamObjectId,
-  				},
-  				startOptions
-  			);
-  		},
-  stop_sample:function (playbackObjectId) {
-  			GodotAudio.SampleNode.stopSampleNode(playbackObjectId);
-  		},
-  sample_set_pause:function (playbackObjectId, pause) {
-  			GodotAudio.SampleNode.pauseSampleNode(playbackObjectId, pause);
-  		},
-  update_sample_pitch_scale:function (playbackObjectId, pitchScale) {
-  			const sampleNode = GodotAudio.SampleNode.getSampleNodeOrNull(playbackObjectId);
-  			if (sampleNode == null) {
-  				return;
-  			}
-  			sampleNode.setPitchScale(pitchScale);
-  		},
-  sample_set_volumes_linear:function (playbackObjectId, busIndexes, volumes) {
-  			const sampleNode = GodotAudio.SampleNode.getSampleNodeOrNull(playbackObjectId);
-  			if (sampleNode == null) {
-  				return;
-  			}
-  			const buses = busIndexes.map((busIndex) => GodotAudio.Bus.getBus(busIndex));
-  			sampleNode.setVolumes(buses, volumes);
-  		},
-  set_sample_bus_count:function (count) {
-  			GodotAudio.Bus.setCount(count);
-  		},
-  remove_sample_bus:function (index) {
-  			const bus = GodotAudio.Bus.getBusOrNull(index);
-  			if (bus == null) {
-  				return;
-  			}
-  			bus.clear();
-  		},
-  add_sample_bus:function (atPos) {
-  			GodotAudio.Bus.addAt(atPos);
-  		},
-  move_sample_bus:function (busIndex, toPos) {
-  			GodotAudio.Bus.move(busIndex, toPos);
-  		},
-  set_sample_bus_send:function (busIndex, sendIndex) {
-  			const bus = GodotAudio.Bus.getBusOrNull(busIndex);
-  			if (bus == null) {
-  				// Cannot send from an invalid bus.
-  				return;
-  			}
-  			let targetBus = GodotAudio.Bus.getBusOrNull(sendIndex);
-  			if (targetBus == null) {
-  				// Send to master.
-  				targetBus = GodotAudio.Bus.getBus(0);
-  			}
-  			bus.setSend(targetBus);
-  		},
-  set_sample_bus_volume_db:function (busIndex, volumeDb) {
-  			const bus = GodotAudio.Bus.getBusOrNull(busIndex);
-  			if (bus == null) {
-  				return;
-  			}
-  			bus.setVolumeDb(volumeDb);
-  		},
-  set_sample_bus_solo:function (busIndex, enable) {
-  			const bus = GodotAudio.Bus.getBusOrNull(busIndex);
-  			if (bus == null) {
-  				return;
-  			}
-  			bus.solo(enable);
-  		},
-  set_sample_bus_mute:function (busIndex, enable) {
-  			const bus = GodotAudio.Bus.getBusOrNull(busIndex);
-  			if (bus == null) {
-  				return;
-  			}
-  			bus.mute(enable);
-  		},
   };
-  function _godot_audio_get_sample_playback_position(playbackObjectIdStrPtr) {
-  		const playbackObjectId = GodotRuntime.parseString(playbackObjectIdStrPtr);
-  		const sampleNode = GodotAudio.SampleNode.getSampleNodeOrNull(playbackObjectId);
-  		if (sampleNode == null) {
+  
+  
+  var GodotAudioSampleDriver = {
+  };
+  function _godot_audio_get_sample_playback_position(p_id) {
+  		if (!GodotAudio.sample_driver) {
   			return 0;
   		}
-  		return sampleNode.getPlaybackPosition();
+  		const playback = GodotAudio.sample_driver.getPlayback(GodotRuntime.parseString(p_id));
+  		return playback ? playback.getPlaybackPosition() : 0;
   	}
 
   function _godot_audio_has_script_processor() {
@@ -9936,174 +10360,188 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   		}
   	}
 
-  function _godot_audio_sample_bus_add(atPos) {
-  		GodotAudio.add_sample_bus(atPos);
+  function _godot_audio_sample_bus_add(p_index) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		GodotAudio.sample_driver.addBusAt(p_index);
   	}
 
-  function _godot_audio_sample_bus_move(fromPos, toPos) {
-  		GodotAudio.move_sample_bus(fromPos, toPos);
+  function _godot_audio_sample_bus_move(p_from, p_to) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		GodotAudio.sample_driver.moveBus(p_from, p_to);
   	}
 
-  function _godot_audio_sample_bus_remove(index) {
-  		GodotAudio.remove_sample_bus(index);
+  function _godot_audio_sample_bus_remove(p_index) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		GodotAudio.sample_driver.removeBus(p_index);
   	}
 
-  function _godot_audio_sample_bus_set_count(count) {
-  		GodotAudio.set_sample_bus_count(count);
+  function _godot_audio_sample_bus_set_count(p_count) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		GodotAudio.sample_driver.setBusCount(p_count);
   	}
 
-  function _godot_audio_sample_bus_set_mute(bus, enable) {
-  		GodotAudio.set_sample_bus_mute(bus, Boolean(enable));
+  function _godot_audio_sample_bus_set_mute(p_bus, p_enable) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		const bus = GodotAudio.sample_driver.getBus(p_bus);
+  		if (!bus) {
+  			return;
+  		}
+  		bus.setMute(Boolean(p_enable));
   	}
 
-  function _godot_audio_sample_bus_set_send(bus, sendIndex) {
-  		GodotAudio.set_sample_bus_send(bus, sendIndex);
+  function _godot_audio_sample_bus_set_send(p_index, p_send_index) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		const bus = GodotAudio.sample_driver.getBus(p_index);
+  		if (!bus) {
+  			return;
+  		}
+  		let target = GodotAudio.sample_driver.getBus(p_send_index);
+  		if (target == null) { // Send to master.
+  			target = GodotAudio.sample_driver.getBus(0);
+  		}
+  		bus.setSend(target);
   	}
 
-  function _godot_audio_sample_bus_set_solo(bus, enable) {
-  		GodotAudio.set_sample_bus_solo(bus, Boolean(enable));
+  function _godot_audio_sample_bus_set_solo(p_bus, p_enable) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		GodotAudio.sample_driver.setBusSolo(p_bus, p_enable);
   	}
 
-  function _godot_audio_sample_bus_set_volume_db(bus, volumeDb) {
-  		GodotAudio.set_sample_bus_volume_db(bus, volumeDb);
+  function _godot_audio_sample_bus_set_volume_db(p_bus, p_volume_db) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		const bus = GodotAudio.sample_driver.getBus(p_bus);
+  		if (!bus) {
+  			return;
+  		}
+  		bus.setVolumeDb(p_volume_db);
   	}
 
-  function _godot_audio_sample_is_active(playbackObjectIdStrPtr) {
-  		const playbackObjectId = GodotRuntime.parseString(playbackObjectIdStrPtr);
-  		return Number(GodotAudio.sampleNodes.has(playbackObjectId));
+  function _godot_audio_sample_is_active(p_id) {
+  		if (!GodotAudio.sample_driver) {
+  			return 0;
+  		}
+  		return GodotAudio.sample_driver.getPlayback(GodotRuntime.parseString(p_id)) ? 1 : 0;
   	}
 
-  function _godot_audio_sample_register_stream(
-  		streamObjectIdStrPtr,
-  		framesPtr,
-  		framesTotal,
-  		loopModeStrPtr,
-  		loopBegin,
-  		loopEnd
-  	) {
+  function _godot_audio_sample_register_stream(p_id, p_frames, p_frames_count, p_loop_mode, p_loop_begin, p_loop_end) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
   		const BYTES_PER_FLOAT32 = 4;
-  		const streamObjectId = GodotRuntime.parseString(streamObjectIdStrPtr);
-  		const loopMode = GodotRuntime.parseString(loopModeStrPtr);
+  		const sid = GodotRuntime.parseString(p_id);
+  		const loopMode = GodotRuntime.parseString(p_loop_mode);
   		const numberOfChannels = 2;
   		const sampleRate = GodotAudio.ctx.sampleRate;
   
-  		/** @type {Float32Array} */
-  		const subLeft = GodotRuntime.heapSub(HEAPF32, framesPtr, framesTotal);
-  		/** @type {Float32Array} */
-  		const subRight = GodotRuntime.heapSub(
-  			HEAPF32,
-  			framesPtr + framesTotal * BYTES_PER_FLOAT32,
-  			framesTotal
-  		);
+  		// AudioBuffer Cant's copy from a SharedArrayBuffer-backed view.
+  		const sliceOrSub = HEAPF32.buffer instanceof ArrayBuffer ? GodotRuntime.heapSub : GodotRuntime.heapSlice;
+  		const subLeft = sliceOrSub(HEAPF32, p_frames, p_frames_count);
+  		const subRight = sliceOrSub(HEAPF32, p_frames + p_frames_count * BYTES_PER_FLOAT32, p_frames_count);
+  		const audioBuffer = GodotAudio.ctx.createBuffer(numberOfChannels, p_frames_count, sampleRate);
+  		audioBuffer.copyToChannel(subLeft, 0, 0);
+  		audioBuffer.copyToChannel(subRight, 1, 0);
   
-  		const audioBuffer = GodotAudio.ctx.createBuffer(
-  			numberOfChannels,
-  			framesTotal,
-  			sampleRate
-  		);
-  		audioBuffer.copyToChannel(new Float32Array(subLeft), 0, 0);
-  		audioBuffer.copyToChannel(new Float32Array(subRight), 1, 0);
-  
-  		GodotAudio.Sample.create(
-  			{
-  				id: streamObjectId,
-  				audioBuffer,
-  			},
-  			{
-  				loopBegin,
-  				loopEnd,
-  				loopMode,
-  				numberOfChannels,
-  				sampleRate,
-  			}
-  		);
-  	}
-
-  function _godot_audio_sample_set_finished_callback(callbackPtr) {
-  		GodotAudio.sampleFinishedCallback = GodotRuntime.get_func(callbackPtr);
-  	}
-
-  function _godot_audio_sample_set_pause(playbackObjectIdStrPtr, pause) {
-  		const playbackObjectId = GodotRuntime.parseString(playbackObjectIdStrPtr);
-  		GodotAudio.sample_set_pause(playbackObjectId, Boolean(pause));
-  	}
-
-  function _godot_audio_sample_set_volumes_linear(
-  		playbackObjectIdStrPtr,
-  		busesPtr,
-  		busesSize,
-  		volumesPtr,
-  		volumesSize
-  	) {
-  		/** @type {string} */
-  		const playbackObjectId = GodotRuntime.parseString(playbackObjectIdStrPtr);
-  
-  		/** @type {Uint32Array} */
-  		const buses = GodotRuntime.heapSub(HEAP32, busesPtr, busesSize);
-  		/** @type {Float32Array} */
-  		const volumes = GodotRuntime.heapSub(HEAPF32, volumesPtr, volumesSize);
-  
-  		GodotAudio.sample_set_volumes_linear(
-  			playbackObjectId,
-  			Array.from(buses),
-  			volumes
-  		);
-  	}
-
-  function _godot_audio_sample_start(
-  		playbackObjectIdStrPtr,
-  		streamObjectIdStrPtr,
-  		busIndex,
-  		offset,
-  		pitchScale,
-  		volumePtr
-  	) {
-  		/** @type {string} */
-  		const playbackObjectId = GodotRuntime.parseString(playbackObjectIdStrPtr);
-  		/** @type {string} */
-  		const streamObjectId = GodotRuntime.parseString(streamObjectIdStrPtr);
-  		/** @type {Float32Array} */
-  		const volume = GodotRuntime.heapSub(HEAPF32, volumePtr, 8);
-  		/** @type {SampleNodeOptions} */
-  		const startOptions = {
-  			offset,
-  			volume,
-  			playbackRate: 1,
-  			pitchScale,
-  			start: true,
+  		const opts = {
+  			/** @export */ loopBegin: p_loop_begin,
+  			/** @export */ loopEnd: p_loop_end,
+  			/** @export */ loopMode,
   		};
-  		GodotAudio.start_sample(
-  			playbackObjectId,
-  			streamObjectId,
-  			busIndex,
-  			startOptions
-  		);
+  		GodotAudio.sample_driver.createStream(sid, audioBuffer, opts);
   	}
 
-  function _godot_audio_sample_stop(playbackObjectIdStrPtr) {
-  		const playbackObjectId = GodotRuntime.parseString(playbackObjectIdStrPtr);
-  		GodotAudio.stop_sample(playbackObjectId);
+  function _godot_audio_sample_set_finished_callback(p_callback) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		GodotAudio.sample_driver.setFinishedCallback(GodotRuntime.get_func(p_callback));
   	}
 
-  function _godot_audio_sample_stream_is_registered(streamObjectIdStrPtr) {
-  		const streamObjectId = GodotRuntime.parseString(streamObjectIdStrPtr);
-  		return Number(GodotAudio.Sample.getSampleOrNull(streamObjectId) != null);
-  	}
-
-  function _godot_audio_sample_unregister_stream(streamObjectIdStrPtr) {
-  		const streamObjectId = GodotRuntime.parseString(streamObjectIdStrPtr);
-  		const sample = GodotAudio.Sample.getSampleOrNull(streamObjectId);
-  		if (sample != null) {
-  			sample.clear();
+  function _godot_audio_sample_set_pause(p_id, p_pause) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		const playback = GodotAudio.sample_driver.getPlayback(GodotRuntime.parseString(p_id));
+  		if (playback) {
+  			playback.pause(Boolean(p_pause));
   		}
   	}
 
-  function _godot_audio_sample_update_pitch_scale(
-  		playbackObjectIdStrPtr,
-  		pitchScale
-  	) {
-  		const playbackObjectId = GodotRuntime.parseString(playbackObjectIdStrPtr);
-  		GodotAudio.update_sample_pitch_scale(playbackObjectId, pitchScale);
+  function _godot_audio_sample_set_volumes_linear(p_id, p_buses, p_buses_size, p_volume, p_volume_size) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		const playback = GodotAudio.sample_driver.getPlayback(GodotRuntime.parseString(p_id));
+  		if (!playback) {
+  			return;
+  		}
+  		const busesIndexes = Array.from(GodotRuntime.heapSub(HEAP32, p_buses, p_buses_size));
+  		const volumes = GodotRuntime.heapSlice(HEAPF32, p_volume, p_volume_size); // Slice (copy) since it will be stored.
+  		playback.setVolumes(busesIndexes, volumes);
+  	}
+
+  function _godot_audio_sample_start(p_playback, p_stream, p_bus, p_offset, p_pitch_scale, p_volume, p_paused) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		const sid = GodotRuntime.parseString(p_stream);
+  		if (!GodotAudio.sample_driver.getStream(sid)) {
+  			return;
+  		}
+  		const pid = GodotRuntime.parseString(p_playback);
+  		GodotAudio.sample_driver.removePlayback(pid);
+  		const playback = GodotAudio.sample_driver.createPlayback(pid, sid);
+  		const volume = GodotRuntime.heapSlice(HEAPF32, p_volume, 8); // Slice (copy) since it will be stored.
+  		playback.setVolumes([p_bus], volume);
+  		playback.setPitchScale(p_pitch_scale);
+  		playback.start(p_offset);
+  		playback.pause(Boolean(p_paused));
+  	}
+
+  function _godot_audio_sample_stop(p_id) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		GodotAudio.sample_driver.removePlayback(GodotRuntime.parseString(p_id));
+  	}
+
+  function _godot_audio_sample_stream_is_registered(p_id) {
+  		if (!GodotAudio.sample_driver) {
+  			return 0;
+  		}
+  		return GodotAudio.sample_driver.getStream(GodotRuntime.parseString(p_id)) ? 1 : 0;
+  	}
+
+  function _godot_audio_sample_unregister_stream(p_id) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		GodotAudio.sample_driver.removeStream(GodotRuntime.parseString(p_id));
+  	}
+
+  function _godot_audio_sample_update_pitch_scale(p_id, p_pitch_scale) {
+  		if (!GodotAudio.sample_driver) {
+  			return;
+  		}
+  		const playback = GodotAudio.sample_driver.getPlayback(GodotRuntime.parseString(p_id));
+  		if (playback) {
+  			playback.setPitchScale(p_pitch_scale);
+  		}
   	}
 
   
@@ -10157,7 +10595,7 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			return new Promise(function (resolve, reject) {
   				if (GodotAudioScript.script) {
   					GodotAudioScript.script.disconnect();
-  					GodotAudioScript.script.onaudioprocess = null;
+  					GodotAudioScript.script.onaudioprocess = function () {};
   					GodotAudioScript.script = null;
   				}
   				resolve();
@@ -10236,6 +10674,7 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			p_in_size,
   			in_callback
   		) {
+  			/** @constructor */
   			function RingBuffer() {
   				let wpos = 0;
   				let rpos = 0;
@@ -10378,11 +10817,129 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   	}
 
   function _godot_js_config_canvas_id_get(p_ptr, p_ptr_max) {
-  		GodotRuntime.stringToHeap(`#${GodotConfig.canvas.id}`, p_ptr, p_ptr_max);
+  		const selector = Module['godotWebGPUCanvasSelector'] || `#${GodotConfig.canvas.id}`;
+  		GodotRuntime.stringToHeap(selector, p_ptr, p_ptr_max);
   	}
 
   function _godot_js_config_locale_get(p_ptr, p_ptr_max) {
   		GodotRuntime.stringToHeap(GodotConfig.locale, p_ptr, p_ptr_max);
+  	}
+
+  function _godot_js_config_pid_get() {
+  		return GodotConfig.pid;
+  	}
+
+  
+  var IDHandler = {
+  _last_id:0,
+  _references:{
+  },
+  get:function (p_id) {
+  			return IDHandler._references[p_id];
+  		},
+  add:function (p_data) {
+  			const id = ++IDHandler._last_id;
+  			IDHandler._references[id] = p_data;
+  			return id;
+  		},
+  remove:function (p_id) {
+  			delete IDHandler._references[p_id];
+  		},
+  };
+  
+  
+  var GodotDebugger = {
+  debug_id:-1,
+  bind:function (id, ref, cb) {
+  			const o = IDHandler.get(id);
+  			if (!o) {
+  				return -1;
+  			}
+  			o.port.onmessage = function (event) {
+  				const obj = IDHandler.get(id);
+  				if (!obj) {
+  					return;
+  				}
+  				if (typeof (event.data) === 'string') {
+  					if (event.data === 'stop') {
+  						obj.active = false;
+  					} else {
+  						GodotRuntime.error('Invalid message', event.data);
+  					}
+  					return;
+  				} else if (!(event.data instanceof Uint8Array)) {
+  					GodotRuntime.error('Invalid message', event.data);
+  					return;
+  				}
+  				const buffer = event.data;
+  				if (buffer.length == 0) {
+  					return;
+  				}
+  				const len = buffer.length * buffer.BYTES_PER_ELEMENT;
+  				const out = GodotRuntime.malloc(len);
+  				HEAPU8.set(buffer, out);
+  				cb(ref, out, len);
+  				GodotRuntime.free(out);
+  			};
+  			return id;
+  		},
+  post:function (id, msg) {
+  			const obj = IDHandler.get(id);
+  			if (!obj) {
+  				return;
+  			}
+  			obj.port.postMessage(msg);
+  		},
+  unbind:function (id) {
+  			const obj = IDHandler.get(id);
+  			if (!obj) {
+  				return;
+  			}
+  			obj.port.postMessage('stop');
+  			obj.port.close();
+  			obj.port.onmessage = null;
+  		},
+  };
+  function _godot_js_debugger_active(p_id) {
+  		const obj = IDHandler.get(p_id);
+  		if (!obj) {
+  			return 0;
+  		}
+  		return obj.active ? 1 : 0;
+  	}
+
+  function _godot_js_debugger_bind(p_id, p_cb, p_ref) {
+  		let id = p_id;
+  		if (id == -1) {
+  			if (!GodotConfig.debug_port) {
+  				return -1;
+  			}
+  			if (GodotDebugger.debug_id !== -1) {
+  				GodotRuntime.error('Already bound');
+  				return -1;
+  			}
+  			id = IDHandler.add({
+  				port: GodotConfig.debug_port,
+  				active: true,
+  			});
+  			GodotDebugger.debug_id = id;
+  		}
+  		const cb = GodotRuntime.get_func(p_cb);
+  		return GodotDebugger.bind(id, p_ref, cb);
+  	}
+
+  function _godot_js_debugger_post(p_id, p_ptr, p_size) {
+  		if (!p_size) {
+  			return;
+  		}
+  		const msg = GodotRuntime.heapSlice(HEAPU8, p_ptr, p_size);
+  		GodotDebugger.post(p_id, msg);
+  	}
+
+  function _godot_js_debugger_unbind(p_id) {
+  		GodotDebugger.unbind(p_id);
+  		IDHandler.remove(p_id);
+  		GodotDebugger.debug_id = -1;
   	}
 
   
@@ -10539,12 +11096,13 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			const dWidth = GodotDisplayScreen.desired_size[0];
   			const dHeight = GodotDisplayScreen.desired_size[1];
   			const canvas = GodotConfig.canvas;
+  			const size = Module['godotWebGPUSize'] || canvas;
   			let width = dWidth;
   			let height = dHeight;
   			if (noResize) {
   				// Don't resize canvas, just update GL if needed.
-  				if (canvas.width !== width || canvas.height !== height) {
-  					GodotDisplayScreen.desired_size = [canvas.width, canvas.height];
+  				if (size.width !== width || size.height !== height) {
+  					GodotDisplayScreen.desired_size = [size.width, size.height];
   					GodotDisplayScreen._updateGL();
   					return 1;
   				}
@@ -10558,11 +11116,11 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			}
   			const csw = `${Math.floor(width / scale)}px`;
   			const csh = `${Math.floor(height / scale)}px`;
-  			if (canvas.style.width !== csw || canvas.style.height !== csh || canvas.width !== width || canvas.height !== height) {
+  			if (canvas.style.width !== csw || canvas.style.height !== csh || size.width !== width || size.height !== height) {
   				// Size doesn't match.
   				// Resize canvas, set correct CSS pixel size, update GL.
-  				canvas.width = width;
-  				canvas.height = height;
+  				size.width = width;
+  				size.height = height;
   				canvas.style.width = csw;
   				canvas.style.height = csh;
   				GodotDisplayScreen._updateGL();
@@ -10699,70 +11257,82 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   
   
   var GodotInputDragDrop = {
-  promises:[],
-  pending_files:[],
-  add_entry:function (entry) {
-  			if (entry.isDirectory) {
-  				GodotInputDragDrop.add_dir(entry);
-  			} else if (entry.isFile) {
-  				GodotInputDragDrop.add_file(entry);
-  			} else {
-  				GodotRuntime.error('Unrecognized entry...', entry);
-  			}
-  		},
-  add_dir:function (entry) {
-  			GodotInputDragDrop.promises.push(new Promise(function (resolve, reject) {
-  				const reader = entry.createReader();
-  				reader.readEntries(function (entries) {
-  					for (let i = 0; i < entries.length; i++) {
-  						GodotInputDragDrop.add_entry(entries[i]);
-  					}
-  					resolve();
-  				});
-  			}));
-  		},
-  add_file:function (entry) {
-  			GodotInputDragDrop.promises.push(new Promise(function (resolve, reject) {
-  				entry.file(function (file) {
-  					const reader = new FileReader();
-  					reader.onload = function () {
-  						const f = {
-  							'path': file.relativePath || file.webkitRelativePath,
-  							'name': file.name,
-  							'type': file.type,
-  							'size': file.size,
-  							'data': reader.result,
-  						};
-  						if (!f['path']) {
-  							f['path'] = f['name'];
+  MAX_DROP_SIZE:209715200,
+  create_drop:function () {
+  			const drop = {};
+  			drop.pending = [];
+  			drop.dirs = [];
+  			drop.files = [];
+  			drop.size = 0;
+  			drop.add_entry = function (entry, path) {
+  				if (entry.isDirectory) {
+  					drop.add_dir(entry, path);
+  				} else if (entry.isFile) {
+  					drop.add_file(entry, path);
+  				} else {
+  					GodotRuntime.error('Unrecognized entry...', entry);
+  				}
+  			};
+  			drop.add_dir = function (entry, path) {
+  				const next = `${path}/${entry.name}`;
+  				drop.pending.push(() => new Promise(function (resolve, reject) {
+  					const reader = entry.createReader();
+  					reader.readEntries(function (entries) {
+  						drop.dirs.push(next);
+  						for (let i = 0; i < entries.length; i++) {
+  							drop.add_entry(entries[i], next);
   						}
-  						GodotInputDragDrop.pending_files.push(f);
   						resolve();
-  					};
-  					reader.onerror = function () {
-  						GodotRuntime.print('Error reading file');
-  						reject();
-  					};
-  					reader.readAsArrayBuffer(file);
-  				}, function (err) {
-  					GodotRuntime.print('Error!');
-  					reject();
-  				});
-  			}));
+  					});
+  				}));
+  			};
+  			drop.add_file = function (entry, path) {
+  				drop.pending.push(() => new Promise(function (resolve, reject) {
+  					entry.file(function (file) {
+  						drop.size += file.size ?? 0;
+  						if (drop.size > GodotInputDragDrop.MAX_DROP_SIZE) {
+  							reject(new Error('Drop size limit reached.'));
+  							return;
+  						}
+  						const reader = new FileReader();
+  						reader.onload = function () {
+  							const f = {
+  								'path': `${path}/${file.name}`,
+  								'name': file.name,
+  								'type': file.type,
+  								'size': file.size,
+  								'data': reader.result,
+  							};
+  							drop.files.push(f);
+  							resolve();
+  						};
+  						reader.onerror = function (err) {
+  							reject(err);
+  						};
+  						reader.readAsArrayBuffer(file);
+  					}, function (err) {
+  						reject(err);
+  					});
+  				}));
+  			};
+  			return drop;
   		},
-  process:function (resolve, reject) {
-  			if (GodotInputDragDrop.promises.length === 0) {
-  				resolve();
-  				return;
+  process:function (drop) {
+  			if (drop.pending.length === 0) {
+  				return Promise.resolve();
   			}
-  			GodotInputDragDrop.promises.pop().then(function () {
-  				setTimeout(function () {
-  					GodotInputDragDrop.process(resolve, reject);
-  				}, 0);
+  			// Execute pending operations.
+  			return drop.pending.splice(0).reduce(function (a, b) {
+  				return a.then(b);
+  			}, Promise.resolve()).then(function (result) {
+  				// Will check if new operations have been queued or resolve.
+  				return GodotInputDragDrop.process(drop);
   			});
   		},
   _process_event:function (ev, callback) {
   			ev.preventDefault();
+  			const ROOT = `/tmp/drop-${parseInt(Math.random() * (1 << 30), 10)}`;
+  			const drop = GodotInputDragDrop.create_drop();
   			if (ev.dataTransfer.items) {
   				// Use DataTransferItemList interface to access the file(s)
   				for (let i = 0; i < ev.dataTransfer.items.length; i++) {
@@ -10774,75 +11344,34 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   						entry = item.webkitGetAsEntry();
   					}
   					if (entry) {
-  						GodotInputDragDrop.add_entry(entry);
+  						drop.add_entry(entry, ROOT);
   					}
   				}
   			} else {
   				GodotRuntime.error('File upload not supported');
   			}
-  			new Promise(GodotInputDragDrop.process).then(function () {
-  				const DROP = `/tmp/drop-${parseInt(Math.random() * (1 << 30), 10)}/`;
-  				const drops = [];
-  				const files = [];
-  				FS.mkdir(DROP.slice(0, -1)); // Without trailing slash
-  				GodotInputDragDrop.pending_files.forEach((elem) => {
-  					const path = elem['path'];
-  					GodotFS.copy_to_fs(DROP + path, elem['data']);
-  					let idx = path.indexOf('/');
+  			GodotInputDragDrop.process(drop).then(function () {
+  				const out = [ROOT];
+  				drop.dirs.forEach((path) => {
+  					FS.mkdirTree(path);
+  					// Add dirs to the string array if in the drop root.
+  					const idx = path.indexOf('/', ROOT.length + 1);
   					if (idx === -1) {
-  						// Root file
-  						drops.push(DROP + path);
-  					} else {
-  						// Subdir
-  						const sub = path.substr(0, idx);
-  						idx = sub.indexOf('/');
-  						if (idx < 0 && drops.indexOf(DROP + sub) === -1) {
-  							drops.push(DROP + sub);
-  						}
+  						out.push(path);
   					}
-  					files.push(DROP + path);
   				});
-  				GodotInputDragDrop.promises = [];
-  				GodotInputDragDrop.pending_files = [];
-  				callback(drops);
-  				if (GodotConfig.persistent_drops) {
-  					// Delay removal at exit.
-  					GodotOS.atexit(function (resolve, reject) {
-  						GodotInputDragDrop.remove_drop(files, DROP);
-  						resolve();
-  					});
-  				} else {
-  					GodotInputDragDrop.remove_drop(files, DROP);
-  				}
-  			});
-  		},
-  remove_drop:function (files, drop_path) {
-  			const dirs = [drop_path.substr(0, drop_path.length - 1)];
-  			// Remove temporary files
-  			files.forEach(function (file) {
-  				FS.unlink(file);
-  				let dir = file.replace(drop_path, '');
-  				let idx = dir.lastIndexOf('/');
-  				while (idx > 0) {
-  					dir = dir.substr(0, idx);
-  					if (dirs.indexOf(drop_path + dir) === -1) {
-  						dirs.push(drop_path + dir);
+  				drop.files.forEach((elem) => {
+  					const path = elem['path'];
+  					GodotFS.copy_to_fs(path, elem['data']);
+  					// Add file to the string array if in the drop root.
+  					const idx = path.indexOf('/', ROOT.length + 1);
+  					if (idx === -1) {
+  						out.push(path);
   					}
-  					idx = dir.lastIndexOf('/');
-  				}
-  			});
-  			// Remove dirs.
-  			dirs.sort(function (a, b) {
-  				const al = (a.match(/\//g) || []).length;
-  				const bl = (b.match(/\//g) || []).length;
-  				if (al > bl) {
-  					return -1;
-  				} else if (al < bl) {
-  					return 1;
-  				}
-  				return 0;
-  			}).forEach(function (dir) {
-  				FS.rmdir(dir);
+  				});
+  				callback(out);
+  			}).catch(function (err) {
+  				GodotRuntime.error(err);
   			});
   		},
   handler:function (callback) {
@@ -10857,9 +11386,6 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   ime:null,
   active:false,
   focusTimerIntervalId:-1,
-  getModifiers:function (evt) {
-  			return (evt.shiftKey + 0) + ((evt.altKey + 0) << 1) + ((evt.ctrlKey + 0) << 2) + ((evt.metaKey + 0) << 3);
-  		},
   ime_active:function (active) {
   			function clearFocusTimerInterval() {
   				clearInterval(GodotIME.focusTimerIntervalId);
@@ -10897,22 +11423,16 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			}
   			const canvas = GodotConfig.canvas;
   			const rect = canvas.getBoundingClientRect();
-  			const rw = canvas.width / rect.width;
-  			const rh = canvas.height / rect.height;
+  			const size = Module['godotWebGPUSize'] || canvas;
+  			const rw = size.width / rect.width;
+  			const rh = size.height / rect.height;
   			const clx = (x / rw) + rect.x;
   			const cly = (y / rh) + rect.y;
   
   			GodotIME.ime.style.left = `${clx}px`;
   			GodotIME.ime.style.top = `${cly}px`;
   		},
-  init:function (ime_cb, key_cb, code, key) {
-  			function key_event_cb(pressed, evt) {
-  				const modifiers = GodotIME.getModifiers(evt);
-  				GodotRuntime.stringToHeap(evt.code, code, 32);
-  				GodotRuntime.stringToHeap(evt.key, key, 32);
-  				key_cb(pressed, evt.repeat, modifiers);
-  				evt.preventDefault();
-  			}
+  init:function (ime_cb, onKeyEvent) {
   			function ime_event_cb(event) {
   				if (GodotIME.ime == null) {
   					return;
@@ -10956,8 +11476,8 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			GodotEventListeners.add(ime, 'compositionstart', ime_event_cb, false);
   			GodotEventListeners.add(ime, 'compositionupdate', ime_event_cb, false);
   			GodotEventListeners.add(ime, 'compositionend', ime_event_cb, false);
-  			GodotEventListeners.add(ime, 'keydown', key_event_cb.bind(null, 1), false);
-  			GodotEventListeners.add(ime, 'keyup', key_event_cb.bind(null, 0), false);
+  			GodotEventListeners.add(ime, 'keydown', onKeyEvent.bind(null, true), false);
+  			GodotEventListeners.add(ime, 'keyup', onKeyEvent.bind(null, false), false);
   
   			ime.onblur = function () {
   				this.style.display = 'none';
@@ -10984,13 +11504,15 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   var GodotInput = {
   inputKeyCallback:null,
   setInputKeyData:null,
+  pressedShifts:null,
   getModifiers:function (evt) {
   			return (evt.shiftKey + 0) + ((evt.altKey + 0) << 1) + ((evt.ctrlKey + 0) << 2) + ((evt.metaKey + 0) << 3);
   		},
   computePosition:function (evt, rect) {
   			const canvas = GodotConfig.canvas;
-  			const rw = canvas.width / rect.width;
-  			const rh = canvas.height / rect.height;
+  			const size = Module['godotWebGPUSize'] || canvas;
+  			const rw = size.width / rect.width;
+  			const rh = size.height / rect.height;
   			const x = (evt.clientX - rect.x) * rw;
   			const y = (evt.clientY - rect.y) * rh;
   			return [x, y];
@@ -11004,8 +11526,25 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			}
   
   			const modifiers = GodotInput.getModifiers(pEvent);
+  			let repeat = pEvent.repeat;
+  			if (pEvent.code === 'ShiftLeft' || pEvent.code === 'ShiftRight') {
+  				const held = GodotInput.pressedShifts;
+  				if (pIsPressed) {
+  					// Windows browsers can mark the other Shift's first press as a repeat.
+  					repeat &&= held.has(pEvent.code);
+  					held.add(pEvent.code);
+  				} else {
+  					held.delete(pEvent.code);
+  					const other = pEvent.code === 'ShiftLeft' ? 'ShiftRight' : 'ShiftLeft';
+  					if (!pEvent.shiftKey && held.delete(other)) {
+  						// Some browsers report only the last release. Both sides are now up.
+  						GodotInput.setInputKeyData(other, pEvent.key);
+  						GodotInput.inputKeyCallback(0, false, modifiers);
+  					}
+  				}
+  			}
   			GodotInput.setInputKeyData(pEvent.code, pEvent.key);
-  			GodotInput.inputKeyCallback(pIsPressed ? 1 : 0, pEvent.repeat, modifiers);
+  			GodotInput.inputKeyCallback(pIsPressed ? 1 : 0, repeat, modifiers);
   			pEvent.preventDefault();
   		},
   };
@@ -11170,6 +11709,21 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
 
   function _godot_js_display_canvas_is_focused() {
   		return document.activeElement === GodotConfig.canvas;
+  	}
+
+  
+  function _godot_js_display_canvas_size_get(p_selector, p_width, p_height) {
+  		const transferred = Module['godotWebGPUCanvasSelector'];
+  		const canvas = transferred && GodotRuntime.parseString(p_selector) === transferred
+  			? GodotConfig.canvas
+  			: findCanvasEventTarget(p_selector);
+  		if (!canvas) {
+  			return 0;
+  		}
+  		const size = (canvas === GodotConfig.canvas && Module['godotWebGPUSize']) || canvas;
+  		GodotRuntime.setHeapValue(p_width, size.width, 'i32');
+  		GodotRuntime.setHeapValue(p_height, size.height, 'i32');
+  		return 1;
   	}
 
   function _godot_js_display_clipboard_get(callback) {
@@ -11424,8 +11978,9 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   	}
 
   function _godot_js_display_window_size_get(p_width, p_height) {
-  		GodotRuntime.setHeapValue(p_width, GodotConfig.canvas.width, 'i32');
-  		GodotRuntime.setHeapValue(p_height, GodotConfig.canvas.height, 'i32');
+  		const size = Module['godotWebGPUSize'] || GodotConfig.canvas;
+  		GodotRuntime.setHeapValue(p_width, size.width, 'i32');
+  		GodotRuntime.setHeapValue(p_height, size.height, 'i32');
   	}
 
   function _godot_js_display_window_title_set(p_data) {
@@ -11685,7 +12240,7 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			return meta;
   		},
   has:function (obj, name) {
-  			return Object.prototype.hasOwnProperty.call(obj, name);
+  			return Object.hasOwn(obj, name);
   		},
   mainSymbol:function (name) {
   			if (GodotDylink.has(wasmExports, name)) {
@@ -11709,19 +12264,55 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			}
   			return GodotDylink.stackPointer;
   		},
-  load:function (name, bytes) {
-  			// 2dog: reuse open libraries rather than instantiating them twice.
-  			const open = GodotDylink.libs.findIndex((l) => l && l.name === name);
-  			if (open > 0) {
-  				GodotDylink.libs[open].refs++;
-  				return open;
+  sharedSlots:function (module, base) {
+  			const slots = new Map();
+  			const add = (sym) => {
+  				if (!slots.has(sym)) {
+  					slots.set(sym, base + slots.size);
+  				}
+  			};
+  			for (const imp of WebAssembly.Module.imports(module)) {
+  				if (imp.module === 'GOT.func') {
+  					add(imp.name);
+  				}
+  			}
+  			for (const exp of WebAssembly.Module.exports(module)) {
+  				if (exp.kind === 'function') {
+  					add(exp.name);
+  				}
+  			}
+  			return slots;
+  		},
+  sharedTableEnd:function () {
+  			if (GodotDylink.tableEnd === undefined) {
+  				let end = 1;
+  				while (end < wasmTable.length && !wasmTable.get(end)) {
+  					end++;
+  				}
+  				GodotDylink.tableEnd = end;
+  			}
+  			return GodotDylink.tableEnd;
+  		},
+  load:function (name, bytes, shared) {
+  			if (shared) {
+  				// 2dog: a worker keeps its instances across the pthreads it hosts.
+  				if (GodotDylink.libs[shared.index + 1]) {
+  					return shared.index + 1;
+  				}
+  			} else {
+  				// 2dog: reuse open libraries rather than instantiating them twice.
+  				const open = GodotDylink.libs.findIndex((l) => l && l.name === name);
+  				if (open > 0) {
+  					GodotDylink.libs[open].refs++;
+  					return open;
+  				}
   			}
   
   			// 2dog: compile before malloc can grow memory and detach the byte view.
   			const module = new WebAssembly.Module(bytes);
   			const meta = GodotDylink.metadata(module);
   			if (meta.tls.size > 0) {
-  				throw new Error('thread-local exports are not supported (build the side module with threads=no)');
+  				throw new Error('thread-local exports are not supported (avoid exported thread_local variables)');
   			}
   			const needed = meta.needed.map((lib) => {
   				const found = GodotDylink.libs.find((l) => l && l.name === lib);
@@ -11739,17 +12330,44 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   				return undefined;
   			};
   
-  			const memAlign = Math.pow(2, meta.memoryAlign);
+  			const layout = shared && shared.layout;
+  			const memAlign = 2 ** meta.memoryAlign;
   			let memoryBase = 0;
-  			if (meta.memorySize) {
+  			if (layout) {
+  				// 2dog: the first loader allocated the data in shared memory; its start function initialized it once.
+  				memoryBase = layout.memoryBase;
+  			} else if (meta.memorySize) {
   				const raw = _malloc(meta.memorySize + memAlign);
   				if (!raw) {
   					throw new Error('out of memory allocating the side module data');
   				}
-  				memoryBase = alignMemory(zeroMemory(raw, meta.memorySize + memAlign), memAlign);
+  				zeroMemory(raw, meta.memorySize + memAlign);
+  				memoryBase = alignMemory(raw, memAlign);
   			}
-  			const tableBase = meta.tableSize ? wasmTable.length : 0;
-  			if (meta.tableSize) {
+  			let tableBase = 0;
+  			let tableSize = meta.tableSize;
+  			let slots = null;
+  			if (shared) {
+  				if (layout) {
+  					tableBase = layout.tableBase;
+  					GodotDylink.tableEnd = layout.tableEnd;
+  				} else {
+  					// 2dog: the loader has every earlier library, so the next free slot follows the last of them.
+  					tableBase = GodotDylink.libs.reduce((next, l) => (l ? Math.max(next, l.layout.tableBase + l.layout.tableSize) : next), 1);
+  				}
+  				slots = GodotDylink.sharedSlots(module, tableBase + meta.tableSize);
+  				tableSize += slots.size;
+  				const tableEnd = GodotDylink.sharedTableEnd();
+  				if (tableBase + tableSize > tableEnd) {
+  					throw new Error(`needs ${tableSize} function table slots, but ${Math.max(tableEnd - tableBase, 0)} of those reserved for side modules are free (raise TwoDogWebSideModuleTableSlots)`);
+  				}
+  				for (let i = tableBase; i < tableBase + tableSize; i++) {
+  					if (wasmTable.get(i)) {
+  						throw new Error(`function table slot ${i} is already in use on this thread`);
+  					}
+  				}
+  			} else if (meta.tableSize) {
+  				tableBase = wasmTable.length;
   				wasmTable.grow(meta.tableSize);
   			}
   
@@ -11787,6 +12405,7 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   						if (!meta.weak.has(sym)) {
   							unresolved.push(sym);
   						}
+  						// eslint-disable-next-line no-loop-func
   						func = (...args) => {
   							const own = exports && exports[sym];
   							if (typeof own !== 'function') {
@@ -11822,6 +12441,13 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			if (functionsInTableMap) {
   				updateTableMap(tableBase, meta.tableSize);
   			}
+  			if (slots) {
+  				for (const [sym, slot] of slots) {
+  					if (typeof exports[sym] === 'function') {
+  						wasmTable.set(slot, exports[sym]);
+  					}
+  				}
+  			}
   
   			// 2dog: prefer a module's own definitions so extensions never bind to each other's data.
   			for (const { entry, sym, func } of got) {
@@ -11845,8 +12471,13 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   					if (typeof value !== 'function') {
   						throw new Error(`symbol '${sym}' is not a function`);
   					}
-  					// 2dog: reuse table slots through addFunction to preserve function-pointer equality.
-  					entry.value = addFunction(value);
+  					if (slots) {
+  						entry.value = slots.get(sym);
+  						wasmTable.set(entry.value, value);
+  					} else {
+  						// 2dog: reuse table slots through addFunction to preserve function-pointer equality.
+  						entry.value = addFunction(value);
+  					}
   				} else {
   					if (typeof value !== 'number') {
   						throw new Error(`symbol '${sym}' is not a data address`);
@@ -11859,14 +12490,25 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   				const sp = GodotDylink.sharedStackPointer();
   				instance.exports['__set_stack_limits'](sp.high, sp.low);
   			}
-  			if (instance.exports['__wasm_apply_data_relocs']) {
-  				instance.exports['__wasm_apply_data_relocs']();
+  			if (slots && functionsInTableMap) {
+  				updateTableMap(tableBase + meta.tableSize, slots.size);
   			}
-  			if (instance.exports['__wasm_call_ctors']) {
-  				instance.exports['__wasm_call_ctors']();
+  			// 2dog: shared memory holds one copy of the data, so only its first loader relocates and constructs it.
+  			if (!layout) {
+  				if (instance.exports['__wasm_apply_data_relocs']) {
+  					instance.exports['__wasm_apply_data_relocs']();
+  				}
+  				if (instance.exports['__wasm_call_ctors']) {
+  					instance.exports['__wasm_call_ctors']();
+  				}
   			}
   
-  			GodotDylink.libs.push({ name, exports, refs: 1 });
+  			const lib = { name, exports, refs: 1, slots, layout: { memoryBase, tableBase, tableSize, tableEnd: GodotDylink.tableEnd } };
+  			if (shared) {
+  				GodotDylink.libs[shared.index + 1] = lib;
+  				return shared.index + 1;
+  			}
+  			GodotDylink.libs.push(lib);
   			return GodotDylink.libs.length - 1;
   		},
   symbol:function (handle, sym) {
@@ -11878,7 +12520,10 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   				throw new Error(`symbol '${sym}' not found in '${lib.name}'`);
   			}
   			const value = lib.exports[sym];
-  			return typeof value === 'function' ? addFunction(value) : value;
+  			if (typeof value !== 'function') {
+  				return value;
+  			}
+  			return lib.slots ? lib.slots.get(sym) : addFunction(value);
   		},
   };
   function _godot_js_dylink_close(p_handle) {
@@ -11975,22 +12620,6 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   		return 0; // NIL
   	}
 
-  var IDHandler = {
-  _last_id:0,
-  _references:{
-  },
-  get:function (p_id) {
-  			return IDHandler._references[p_id];
-  		},
-  add:function (p_data) {
-  			const id = ++IDHandler._last_id;
-  			IDHandler._references[id] = p_data;
-  			return id;
-  		},
-  remove:function (p_id) {
-  			delete IDHandler._references[p_id];
-  		},
-  };
   
   
   var GodotFetch = {
@@ -12251,12 +12880,14 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
 
   var _godot_js_input_key_cb = function (pCallback, pCodePtr, pKeyPtr) {
   		GodotInput.inputKeyCallback = GodotRuntime.get_func(pCallback);
+  		GodotInput.pressedShifts = new Set();
   		GodotInput.setInputKeyData = (pCode, pKey) => {
   			GodotRuntime.stringToHeap(pCode, pCodePtr, 32);
   			GodotRuntime.stringToHeap(pKey, pKeyPtr, 32);
   		};
   		GodotEventListeners.add(GodotConfig.canvas, 'keydown', GodotInput.onKeyEvent.bind(null, true), false);
   		GodotEventListeners.add(GodotConfig.canvas, 'keyup', GodotInput.onKeyEvent.bind(null, false), false);
+  		GodotEventListeners.add(window, 'blur', () => GodotInput.pressedShifts.clear(), false);
   	};
 
   function _godot_js_input_mouse_button_cb(callback) {
@@ -12286,8 +12917,9 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			const rect = canvas.getBoundingClientRect();
   			const pos = GodotInput.computePosition(evt, rect);
   			// Scale movement
-  			const rw = canvas.width / rect.width;
-  			const rh = canvas.height / rect.height;
+  			const size = Module['godotWebGPUSize'] || canvas;
+  			const rw = size.width / rect.width;
+  			const rh = size.height / rect.height;
   			const rel_pos_x = evt.movementX * rw;
   			const rel_pos_y = evt.movementY * rh;
   			const modifiers = GodotInput.getModifiers(evt);
@@ -12373,14 +13005,14 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   		window.URL.revokeObjectURL(url);
   	}
 
-  function _godot_js_os_execute(p_json) {
-  		const json_args = GodotRuntime.parseString(p_json);
+  function _godot_js_os_execute(p_path, p_args) {
+  		const path = GodotRuntime.parseString(p_path);
+  		const json_args = GodotRuntime.parseString(p_args);
   		const args = JSON.parse(json_args);
   		if (GodotConfig.on_execute) {
-  			GodotConfig.on_execute(args);
-  			return 0;
+  			return GodotConfig.on_execute(path, args) ?? 0;
   		}
-  		return 1;
+  		return -1;
   	}
 
   function _godot_js_os_finish_async(p_callback) {
@@ -12425,6 +13057,14 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   		// TODO Godot core needs fixing to avoid spawning too many threads (> 24).
   		const concurrency = navigator.hardwareConcurrency || 1;
   		return concurrency < 2 ? concurrency : 2;
+  	}
+
+  function _godot_js_os_kill(p_pid) {
+  		if (!GodotConfig.on_terminate_pid) {
+  			return -1;
+  		}
+  		GodotConfig.on_terminate_pid(p_pid);
+  		return 0;
   	}
 
   function _godot_js_os_request_quit_cb(p_callback) {
@@ -12904,10 +13544,8 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   		GodotIME.ime_active(p_active);
   	}
 
-  function _godot_js_set_ime_cb(p_ime_cb, p_key_cb, code, key) {
-  		const ime_cb = GodotRuntime.get_func(p_ime_cb);
-  		const key_cb = GodotRuntime.get_func(p_key_cb);
-  		GodotIME.init(ime_cb, key_cb, code, key);
+  function _godot_js_set_ime_cb(p_ime_cb) {
+  		GodotIME.init(GodotRuntime.get_func(p_ime_cb), GodotInput.onKeyEvent);
   	}
 
   function _godot_js_set_ime_position(p_x, p_y) {
@@ -13504,6 +14142,8 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   	}
 
   
+  var GodotWebXRMainLoop = { loop: Browser.mainLoop, raf: Browser };
+  
   
   
   
@@ -13515,6 +14155,7 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   gl:null,
   session:null,
   gl_binding:null,
+  disable_webxr_layers:false,
   layer:null,
   space:null,
   frame:null,
@@ -13540,9 +14181,9 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   		},
   monkeyPatchRequestAnimationFrame:(enable) => {
   			if (GodotWebXR.orig_requestAnimationFrame === null) {
-  				GodotWebXR.orig_requestAnimationFrame = Browser.requestAnimationFrame;
+  				GodotWebXR.orig_requestAnimationFrame = GodotWebXRMainLoop.raf.requestAnimationFrame;
   			}
-  			Browser.requestAnimationFrame = enable
+  			GodotWebXRMainLoop.raf.requestAnimationFrame = enable
   				? GodotWebXR.requestAnimationFrame
   				: GodotWebXR.orig_requestAnimationFrame;
   		},
@@ -13552,6 +14193,8 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   					// Prevent exception when session has already ended.
   					.catch((e) => { });
   			}
+  
+  			GodotWebXR.disable_webxr_layers = false;
   
   			GodotWebXR.session = null;
   			GodotWebXR.gl_binding = null;
@@ -13575,42 +14218,51 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			// enabled or disabled. When using the WebXR API Emulator, this
   			// gets picked up automatically, however, in the Oculus Browser
   			// on the Quest, we need to pause and resume the main loop.
-  			Browser.mainLoop.pause();
+  			GodotWebXRMainLoop.loop.pause();
   			runtimeKeepalivePush();
   			window.setTimeout(function () {
   				runtimeKeepalivePop();
-  				Browser.mainLoop.resume();
+  				GodotWebXRMainLoop.loop.resume();
   			}, 0);
   		},
   getLayer:() => {
   			const new_view_count = (GodotWebXR.pose) ? GodotWebXR.pose.views.length : 1;
   			let layer = GodotWebXR.layer;
   
-  			// If the view count hasn't changed since creating this layer, then
-  			// we can simply return it.
-  			if (layer && GodotWebXR.view_count === new_view_count) {
+  			if (layer && (GodotWebXR.disable_webxr_layers || GodotWebXR.view_count === new_view_count)) {
   				return layer;
   			}
   
-  			if (!GodotWebXR.session || !GodotWebXR.gl_binding || !GodotWebXR.gl_binding.createProjectionLayer) {
+  			if (!GodotWebXR.session) {
   				return null;
   			}
   
   			const gl = GodotWebXR.gl;
   
-  			layer = GodotWebXR.gl_binding.createProjectionLayer({
-  				textureType: new_view_count > 1 ? 'texture-array' : 'texture',
-  				colorFormat: gl.RGBA8,
-  				depthFormat: gl.DEPTH_COMPONENT24,
-  			});
-  			GodotWebXR.session.updateRenderState({ layers: [layer] });
+  			if (GodotWebXR.disable_webxr_layers) {
+  				layer = new XRWebGLLayer(GodotWebXR.session, gl, {
+  					antialias: false,
+  				});
+  				GodotWebXR.session.updateRenderState({ baseLayer: layer });
+  			} else {
+  				if (!GodotWebXR.gl_binding || !GodotWebXR.gl_binding.createProjectionLayer) {
+  					return null;
+  				}
+  
+  				layer = GodotWebXR.gl_binding.createProjectionLayer({
+  					textureType: new_view_count > 1 ? 'texture-array' : 'texture',
+  					colorFormat: gl.RGBA8,
+  					depthFormat: gl.DEPTH_COMPONENT24,
+  				});
+  				GodotWebXR.session.updateRenderState({ layers: [layer] });
+  			}
   
   			GodotWebXR.layer = layer;
   			GodotWebXR.view_count = new_view_count;
   			return layer;
   		},
   getSubImage:() => {
-  			if (!GodotWebXR.pose) {
+  			if (!GodotWebXR.pose || GodotWebXR.disable_webxr_layers) {
   				return null;
   			}
   			const layer = GodotWebXR.getLayer();
@@ -13622,6 +14274,172 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			// when there is only 1 view, it should be safe to only grab the
   			// subimage for the first view.
   			return GodotWebXR.gl_binding.getViewSubImage(layer, GodotWebXR.pose.views[0]);
+  		},
+  getViewport:() => {
+  			if (!GodotWebXR.pose) {
+  				return null;
+  			}
+  			if (GodotWebXR.disable_webxr_layers) {
+  				const layer = GodotWebXR.getLayer();
+  				if (layer === null) {
+  					return null;
+  				}
+  				return layer.getViewport(GodotWebXR.pose.views[0]);
+  			}
+  			const subimage = GodotWebXR.getSubImage();
+  			if (subimage === null) {
+  				return null;
+  			}
+  			return subimage.viewport;
+  		},
+  shaderPrograms:{
+  },
+  programInfos:{
+  },
+  buffer:null,
+  sampler:null,
+  vsSource:"#version 300 es\n\t\t\tconst vec2 scale = vec2(0.5, -0.5);\n\t\t\tconst vec2 offset = vec2(0.5, 0.5);\n\t\t\tin vec4 aVertexPosition;\n\n\t\t\tout highp vec2 vTextureCoord;\n\n\t\t\tvoid main () {\n\t\t\t\tgl_Position = aVertexPosition;\n\t\t\t\tvTextureCoord = aVertexPosition.xy * scale + offset;\n\t\t\t}\n\t\t",
+  fsSource:"#version 300 es\n\t\t\tprecision highp float;\n\n\t\t\tin highp vec2 vTextureCoord;\n\n\t\t\tuniform sampler2D uSampler;\n\n\t\t\tout vec4 fragColor;\n\n\t\t\tvoid main() {\n\t\t\t\tfragColor = texture(uSampler, vTextureCoord);\n\t\t\t}\n\t\t",
+  fsSourceArray:"#version 300 es\n\t\t\tprecision highp float;\n\t\t\tprecision highp sampler2DArray;\n\n\t\t\tin highp vec2 vTextureCoord;\n\n\t\t\tuniform sampler2DArray uSampler;\n\t\t\tuniform float uLayer;\n\n\t\t\tout vec4 fragColor;\n\n\t\t\tvoid main() {\n\t\t\t\tfragColor = texture(uSampler, vec3(vTextureCoord, uLayer));\n\t\t\t}\n\t\t",
+  initShaderProgram:(gl, vsSource, fsSource) => {
+  			const vertexShader = GodotWebXR.loadShader(gl, gl.VERTEX_SHADER, vsSource);
+  			const fragmentShader = GodotWebXR.loadShader(gl, gl.FRAGMENT_SHADER, fsSource);
+  
+  			const shaderProgram = gl.createProgram();
+  			gl.attachShader(shaderProgram, vertexShader);
+  			gl.attachShader(shaderProgram, fragmentShader);
+  			gl.linkProgram(shaderProgram);
+  
+  			if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
+  				GodotRuntime.error(`Unable to initialize the shader program: ${gl.getProgramInfoLog(shaderProgram)}`);
+  				return null;
+  			}
+  
+  			return shaderProgram;
+  		},
+  loadShader:(gl, type, source) => {
+  			const shader = gl.createShader(type);
+  			gl.shaderSource(shader, source);
+  			gl.compileShader(shader);
+  
+  			if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+  				GodotRuntime.error(`An error occurred compiling the shader: ${gl.getShaderInfoLog(shader)}`);
+  				gl.deleteShader(shader);
+  				return null;
+  			}
+  
+  			return shader;
+  		},
+  initBuffer:(gl) => {
+  			const positionBuffer = gl.createBuffer();
+  			gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+  			const positions = [
+  				-1.0, -1.0,
+  				1.0, -1.0,
+  				-1.0, 1.0,
+  				1.0, 1.0,
+  			];
+  			gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+  			return positionBuffer;
+  		},
+  initSampler:(gl) => {
+  			const sampler = gl.createSampler();
+  			gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  			gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  			gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  			gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  			return sampler;
+  		},
+  getProgramInfo:(gl, is_array) => {
+  			const key = is_array ? 'array' : '2d';
+  			if (!GodotWebXR.shaderPrograms[key]) {
+  				const shaderProgram = GodotWebXR.initShaderProgram(gl, GodotWebXR.vsSource, is_array ? GodotWebXR.fsSourceArray : GodotWebXR.fsSource);
+  				GodotWebXR.shaderPrograms[key] = shaderProgram;
+  				GodotWebXR.programInfos[key] = {
+  					program: shaderProgram,
+  					attribLocations: {
+  						vertexPosition: gl.getAttribLocation(shaderProgram, 'aVertexPosition'),
+  					},
+  					uniformLocations: {
+  						uSampler: gl.getUniformLocation(shaderProgram, 'uSampler'),
+  						uLayer: gl.getUniformLocation(shaderProgram, 'uLayer'),
+  					},
+  				};
+  			}
+  			return GodotWebXR.programInfos[key];
+  		},
+  blitTexture:(gl, texture, is_array, layer) => {
+  			const programInfo = GodotWebXR.getProgramInfo(gl, is_array);
+  			if (GodotWebXR.buffer === null) {
+  				GodotWebXR.buffer = GodotWebXR.initBuffer(gl);
+  			}
+  			if (GodotWebXR.sampler === null) {
+  				GodotWebXR.sampler = GodotWebXR.initSampler(gl);
+  			}
+  			const texture_target = is_array ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D;
+  
+  			const orig_program = gl.getParameter(gl.CURRENT_PROGRAM);
+  			gl.useProgram(programInfo.program);
+  
+  			const orig_vertex_array = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+  			gl.bindVertexArray(null);
+  			gl.bindBuffer(gl.ARRAY_BUFFER, GodotWebXR.buffer);
+  			gl.vertexAttribPointer(programInfo.attribLocations.vertexPosition, 2, gl.FLOAT, false, 0, 0);
+  			gl.enableVertexAttribArray(programInfo.attribLocations.vertexPosition);
+  
+  			gl.activeTexture(gl.TEXTURE0);
+  			gl.bindTexture(texture_target, texture);
+  			gl.bindSampler(0, GodotWebXR.sampler);
+  			gl.uniform1i(programInfo.uniformLocations.uSampler, 0);
+  			if (is_array) {
+  				gl.uniform1f(programInfo.uniformLocations.uLayer, layer);
+  			}
+  
+  			const blend_enabled = gl.getParameter(gl.BLEND);
+  			if (blend_enabled) {
+  				gl.disable(gl.BLEND);
+  			}
+  			const depth_test_enabled = gl.getParameter(gl.DEPTH_TEST);
+  			if (depth_test_enabled) {
+  				gl.disable(gl.DEPTH_TEST);
+  			}
+  			const cull_face_enabled = gl.getParameter(gl.CULL_FACE);
+  			if (cull_face_enabled) {
+  				gl.disable(gl.CULL_FACE);
+  			}
+  			const scissor_test_enabled = gl.getParameter(gl.SCISSOR_TEST);
+  			if (scissor_test_enabled) {
+  				gl.disable(gl.SCISSOR_TEST);
+  			}
+  			const stencil_test_enabled = gl.getParameter(gl.STENCIL_TEST);
+  			if (stencil_test_enabled) {
+  				gl.disable(gl.STENCIL_TEST);
+  			}
+  
+  			gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  
+  			// Restore state.
+  			gl.bindSampler(0, null);
+  			gl.bindTexture(texture_target, null);
+  			gl.disableVertexAttribArray(programInfo.attribLocations.vertexPosition);
+  			gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  			gl.bindVertexArray(orig_vertex_array);
+  			gl.useProgram(orig_program);
+  			if (blend_enabled) {
+  				gl.enable(gl.BLEND);
+  			}
+  			if (depth_test_enabled) {
+  				gl.enable(gl.DEPTH_TEST);
+  			}
+  			if (cull_face_enabled) {
+  				gl.enable(gl.CULL_FACE);
+  			}
+  			if (scissor_test_enabled) {
+  				gl.enable(gl.SCISSOR_TEST);
+  			}
+  			if (stencil_test_enabled) {
+  				gl.enable(gl.STENCIL_TEST);
+  			}
   		},
   getTextureId:(texture) => {
   			if (texture.name !== undefined) {
@@ -13699,6 +14517,39 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			return -1;
   		},
   };
+  function _godot_webxr_commit_render_target(p_texture_id, p_layer_count) {
+  		if (!GodotWebXR.session || !GodotWebXR.pose || !GodotWebXR.disable_webxr_layers) {
+  			return;
+  		}
+  
+  		const glLayer = GodotWebXR.getLayer();
+  		const texture = GL.textures[p_texture_id];
+  		if (glLayer === null || !texture) {
+  			return;
+  		}
+  
+  		const gl = GodotWebXR.gl;
+  		const is_array = p_layer_count > 1;
+  
+  		const orig_framebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  		const orig_viewport = gl.getParameter(gl.VIEWPORT);
+  
+  		// Bind to WebXR's framebuffer.
+  		gl.bindFramebuffer(gl.FRAMEBUFFER, glLayer.framebuffer);
+  
+  		// Drawn rather than blitted: with foveated rendering (visionOS) the reported
+  		// viewports are in screen space and only rasterization goes through the rate map.
+  		GodotWebXR.pose.views.forEach((view, view_index) => {
+  			const viewport = glLayer.getViewport(view);
+  			gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+  			GodotWebXR.blitTexture(gl, texture, is_array, view_index);
+  		});
+  
+  		// Restore state.
+  		gl.bindFramebuffer(gl.FRAMEBUFFER, orig_framebuffer);
+  		gl.viewport(orig_viewport[0], orig_viewport[1], orig_viewport[2], orig_viewport[3]);
+  	}
+
   function _godot_webxr_get_bounds_geometry(r_points) {
   		if (!GodotWebXR.space || !GodotWebXR.space.boundsGeometry) {
   			return 0;
@@ -13761,13 +14612,13 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   	}
 
   function _godot_webxr_get_render_target_size(r_size) {
-  		const subimage = GodotWebXR.getSubImage();
-  		if (subimage === null) {
+  		const viewport = GodotWebXR.getViewport();
+  		if (viewport === null) {
   			return false;
   		}
   
-  		GodotRuntime.setHeapValue(r_size + 0, subimage.viewport.width, 'i32');
-  		GodotRuntime.setHeapValue(r_size + 4, subimage.viewport.height, 'i32');
+  		GodotRuntime.setHeapValue(r_size + 0, viewport.width, 'i32');
+  		GodotRuntime.setHeapValue(r_size + 4, viewport.height, 'i32');
   
   		return true;
   	}
@@ -13840,7 +14691,7 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   	}
 
   
-  var _godot_webxr_initialize = function (p_session_mode, p_required_features, p_optional_features, p_requested_reference_spaces, p_on_session_started, p_on_session_ended, p_on_session_failed, p_on_input_event, p_on_simple_event) {
+  var _godot_webxr_initialize = function (p_session_mode, p_required_features, p_optional_features, p_requested_reference_spaces, p_disable_webxr_layers, p_on_session_started, p_on_session_ended, p_on_session_failed, p_on_input_event, p_on_simple_event) {
   		GodotWebXR.monkeyPatchRequestAnimationFrame(true);
   
   		const session_mode = GodotRuntime.parseString(p_session_mode);
@@ -13852,6 +14703,15 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   		const onfailed = GodotRuntime.get_func(p_on_session_failed);
   		const oninputevent = GodotRuntime.get_func(p_on_input_event);
   		const onsimpleevent = GodotRuntime.get_func(p_on_simple_event);
+  
+  		let disable_webxr_layers = !!p_disable_webxr_layers;
+  
+  		// Use the same check as the WebXR Layers Polyfill.
+  		const webxr_layers_supported = (typeof XRWebGLBinding !== 'undefined') && (typeof XRMediaBinding !== 'undefined');
+  		if (!disable_webxr_layers && !webxr_layers_supported) {
+  			console.log('WebXR: Disabling WebXR Layers because it doesn\'t appear to be supported'); // eslint-disable-line no-console
+  			disable_webxr_layers = true;
+  		}
   
   		const session_init = {};
   		if (required_features.length > 0) {
@@ -13898,23 +14758,22 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
   			GodotWebXR.gl = gl;
   
   			gl.makeXRCompatible().then(function () {
-  				const throwNoWebXRLayersError = () => {
-  					throw new Error('This browser doesn\'t support WebXR Layers (which Godot requires) nor is the polyfill in use. If you are the developer of this application, please consider including the polyfill.');
-  				};
-  
-  				try {
-  					GodotWebXR.gl_binding = new XRWebGLBinding(session, gl);
-  				} catch (error) {
-  					// We'll end up here for browsers that don't have XRWebGLBinding at all, or if the browser does support WebXR Layers,
-  					// but is using the WebXR polyfill, so calling native XRWebGLBinding with the polyfilled XRSession won't work.
-  					throwNoWebXRLayersError();
+  				if (!disable_webxr_layers) {
+  					try {
+  						GodotWebXR.gl_binding = new XRWebGLBinding(session, gl);
+  					} catch (error) {
+  						console.log('WebXR: Unable to create XRWebGLBinding (disabling WebXR Layers): ', error); // eslint-disable-line no-console
+  						disable_webxr_layers = true;
+  					}
   				}
   
-  				if (!GodotWebXR.gl_binding.createProjectionLayer) {
-  					// On other browsers, XRWebGLBinding exists and works, but it doesn't support creating projection layers (which is
-  					// contrary to the spec, which says this MUST be supported) and so the polyfill is required.
-  					throwNoWebXRLayersError();
+  				if (!disable_webxr_layers && !GodotWebXR.gl_binding.createProjectionLayer) {
+  					console.log('WebXR: XRWebGLBinding.createProjectionLayer is missing (disabling WebXR Layers)'); // eslint-disable-line no-console
+  					disable_webxr_layers = true;
+  					GodotWebXR.gl_binding = null;
   				}
+  
+  				GodotWebXR.disable_webxr_layers = disable_webxr_layers;
   
   				// This will trigger the layer to get created.
   				const layer = GodotWebXR.getLayer();
@@ -14423,15 +15282,909 @@ function RhpGetBiasedWasmFunctionIndexForFunctionPointer(fptr) { const func = wa
       return _strftime(s, maxsize, format, tm); // no locale support yet
     };
 
-
+  
+  
+  var _wgpuCommandEncoderBeginComputePass = (encoderPtr, descriptor) => {
+      var desc;
+  
+      if (descriptor) {
+        
+        desc = {
+          "label": WebGPU.makeStringFromOptionalStringView(
+            descriptor + 4),
+          "timestampWrites": WebGPU.makePassTimestampWrites(
+            HEAPU32[(((descriptor)+(12))>>2)]),
+        };
+      }
+      var commandEncoder = WebGPU.getJsObject(encoderPtr);
+      var ptr = _emwgpuCreateComputePassEncoder(0);
+      WebGPU.Internals.jsObjectInsert(ptr, commandEncoder.beginComputePass(desc));
+      return ptr;
+    };
 
   
-  var stringToUTF8OnStack = (str) => {
-      var size = lengthBytesUTF8(str) + 1;
-      var ret = stackAlloc(size);
-      stringToUTF8(str, ret, size);
-      return ret;
+  
+  var _wgpuCommandEncoderBeginRenderPass = (encoderPtr, descriptor) => {
+      
+  
+      function makeColorAttachment(caPtr) {
+        var viewPtr = HEAPU32[(((caPtr)+(4))>>2)];
+        if (viewPtr === 0) {
+          // Null `view` means no attachment in this slot.
+          return undefined;
+        }
+  
+        var depthSlice = HEAPU32[(((caPtr)+(8))>>2)];
+        if (depthSlice == 0xFFFFFFFF) depthSlice = undefined;
+  
+        return {
+          "view": WebGPU.getJsObject(viewPtr),
+          "depthSlice": depthSlice,
+          "resolveTarget": WebGPU.getJsObject(
+            HEAPU32[(((caPtr)+(12))>>2)]),
+          "clearValue": WebGPU.makeColor(caPtr + 24),
+          "loadOp": WebGPU.LoadOp[HEAP32[(((caPtr)+(16))>>2)]],
+          "storeOp": WebGPU.StoreOp[HEAP32[(((caPtr)+(20))>>2)]],
+        };
+      }
+  
+      function makeColorAttachments(count, caPtr) {
+        var attachments = [];
+        for (var i = 0; i < count; ++i) {
+          attachments.push(makeColorAttachment(caPtr + 56 * i));
+        }
+        return attachments;
+      }
+  
+      function makeDepthStencilAttachment(dsaPtr) {
+        if (dsaPtr === 0) return undefined;
+  
+        return {
+          "view": WebGPU.getJsObject(
+            HEAPU32[(((dsaPtr)+(4))>>2)]),
+          "depthClearValue": HEAPF32[(((dsaPtr)+(16))>>2)],
+          "depthLoadOp": WebGPU.LoadOp[HEAP32[(((dsaPtr)+(8))>>2)]],
+          "depthStoreOp": WebGPU.StoreOp[HEAP32[(((dsaPtr)+(12))>>2)]],
+          "depthReadOnly": !!(HEAPU32[(((dsaPtr)+(20))>>2)]),
+          "stencilClearValue": HEAPU32[(((dsaPtr)+(32))>>2)],
+          "stencilLoadOp": WebGPU.LoadOp[HEAP32[(((dsaPtr)+(24))>>2)]],
+          "stencilStoreOp": WebGPU.StoreOp[HEAP32[(((dsaPtr)+(28))>>2)]],
+          "stencilReadOnly": !!(HEAPU32[(((dsaPtr)+(36))>>2)]),
+        };
+      }
+  
+      function makeRenderPassDescriptor(descriptor) {
+        
+        var nextInChainPtr = HEAPU32[((descriptor)>>2)];
+  
+        var maxDrawCount = undefined;
+        if (nextInChainPtr !== 0) {
+          var sType = HEAP32[(((nextInChainPtr)+(4))>>2)];
+          var renderPassMaxDrawCount = nextInChainPtr;
+          
+          // Note: The user could have passed a really huge value here, which is technically valid in
+          // C but will not be allowed by WebGPU in JS because of [EnforceRange]. We intentionally
+          // ignore that case because it's not useful - apps can just pick a smaller maxDrawCount.
+          maxDrawCount = readI53FromI64((renderPassMaxDrawCount)+(8));
+        }
+  
+        var desc = {
+          "label": WebGPU.makeStringFromOptionalStringView(
+            descriptor + 4),
+          "colorAttachments": makeColorAttachments(
+            HEAPU32[(((descriptor)+(12))>>2)],
+            HEAPU32[(((descriptor)+(16))>>2)]),
+          "depthStencilAttachment": makeDepthStencilAttachment(
+            HEAPU32[(((descriptor)+(20))>>2)]),
+          "occlusionQuerySet": WebGPU.getJsObject(
+            HEAPU32[(((descriptor)+(24))>>2)]),
+          "timestampWrites": WebGPU.makePassTimestampWrites(
+            HEAPU32[(((descriptor)+(28))>>2)]),
+          "maxDrawCount": maxDrawCount,
+        };
+        return desc;
+      }
+  
+      var desc = makeRenderPassDescriptor(descriptor);
+  
+      var commandEncoder = WebGPU.getJsObject(encoderPtr);
+      var ptr = _emwgpuCreateRenderPassEncoder(0);
+      WebGPU.Internals.jsObjectInsert(ptr, commandEncoder.beginRenderPass(desc));
+      return ptr;
     };
+
+  
+  
+  function _wgpuCommandEncoderClearBuffer(encoderPtr, bufferPtr, offset, size) {
+    offset = bigintToI53Checked(offset);
+    size = bigintToI53Checked(size);
+  
+    
+      var commandEncoder = WebGPU.getJsObject(encoderPtr);
+      if (size == -1) size = undefined;
+  
+      var buffer = WebGPU.getJsObject(bufferPtr);
+      commandEncoder.clearBuffer(buffer, offset, size);
+    ;
+  }
+
+  
+  
+  function _wgpuCommandEncoderCopyBufferToBuffer(encoderPtr, srcPtr, srcOffset, dstPtr, dstOffset, size) {
+    srcOffset = bigintToI53Checked(srcOffset);
+    dstOffset = bigintToI53Checked(dstOffset);
+    size = bigintToI53Checked(size);
+  
+    
+      var commandEncoder = WebGPU.getJsObject(encoderPtr);
+      var src = WebGPU.getJsObject(srcPtr);
+      var dst = WebGPU.getJsObject(dstPtr);
+      commandEncoder.copyBufferToBuffer(src, srcOffset, dst, dstOffset, size);
+    ;
+  }
+
+  
+  var _wgpuCommandEncoderCopyBufferToTexture = (encoderPtr, srcPtr, dstPtr, copySizePtr) => {
+      var commandEncoder = WebGPU.getJsObject(encoderPtr);
+      var copySize = WebGPU.makeExtent3D(copySizePtr);
+      commandEncoder.copyBufferToTexture(
+        WebGPU.makeTexelCopyBufferInfo(srcPtr), WebGPU.makeTexelCopyTextureInfo(dstPtr), copySize);
+    };
+
+  
+  var _wgpuCommandEncoderCopyTextureToBuffer = (encoderPtr, srcPtr, dstPtr, copySizePtr) => {
+      var commandEncoder = WebGPU.getJsObject(encoderPtr);
+      var copySize = WebGPU.makeExtent3D(copySizePtr);
+      commandEncoder.copyTextureToBuffer(
+        WebGPU.makeTexelCopyTextureInfo(srcPtr), WebGPU.makeTexelCopyBufferInfo(dstPtr), copySize);
+    };
+
+  
+  var _wgpuCommandEncoderCopyTextureToTexture = (encoderPtr, srcPtr, dstPtr, copySizePtr) => {
+      var commandEncoder = WebGPU.getJsObject(encoderPtr);
+      var copySize = WebGPU.makeExtent3D(copySizePtr);
+      commandEncoder.copyTextureToTexture(
+        WebGPU.makeTexelCopyTextureInfo(srcPtr), WebGPU.makeTexelCopyTextureInfo(dstPtr), copySize);
+    };
+
+  
+  
+  var _wgpuCommandEncoderFinish = (encoderPtr, descriptor) => {
+      // TODO: Use the descriptor.
+      var commandEncoder = WebGPU.getJsObject(encoderPtr);
+      var ptr = _emwgpuCreateCommandBuffer(0);
+      WebGPU.Internals.jsObjectInsert(ptr, commandEncoder.finish());
+      return ptr;
+    };
+
+  
+  var _wgpuCommandEncoderInsertDebugMarker = (encoderPtr, markerLabelPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.insertDebugMarker(WebGPU.makeStringFromStringView(markerLabelPtr));
+    };
+
+  
+  var _wgpuCommandEncoderPopDebugGroup = (encoderPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.popDebugGroup();
+    };
+
+  
+  var _wgpuCommandEncoderPushDebugGroup = (encoderPtr, groupLabelPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.pushDebugGroup(WebGPU.makeStringFromStringView(groupLabelPtr));
+    };
+
+  
+  var _wgpuComputePassEncoderDispatchWorkgroups = (passPtr, x, y, z) => {
+      
+      
+      
+      var pass = WebGPU.getJsObject(passPtr);
+      pass.dispatchWorkgroups(x, y, z);
+    };
+
+  
+  
+  function _wgpuComputePassEncoderDispatchWorkgroupsIndirect(passPtr, indirectBufferPtr, indirectOffset) {
+    indirectOffset = bigintToI53Checked(indirectOffset);
+  
+    
+      var indirectBuffer = WebGPU.getJsObject(indirectBufferPtr);
+      var pass = WebGPU.getJsObject(passPtr);
+      pass.dispatchWorkgroupsIndirect(indirectBuffer, indirectOffset);
+    ;
+  }
+
+  
+  var _wgpuComputePassEncoderEnd = (passPtr) => {
+      var pass = WebGPU.getJsObject(passPtr);
+      pass.end();
+    };
+
+  
+  var _wgpuComputePassEncoderInsertDebugMarker = (encoderPtr, markerLabelPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.insertDebugMarker(WebGPU.makeStringFromStringView(markerLabelPtr));
+    };
+
+  
+  var _wgpuComputePassEncoderPopDebugGroup = (encoderPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.popDebugGroup();
+    };
+
+  
+  var _wgpuComputePassEncoderPushDebugGroup = (encoderPtr, groupLabelPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.pushDebugGroup(WebGPU.makeStringFromStringView(groupLabelPtr));
+    };
+
+  
+  var _wgpuComputePassEncoderSetBindGroup = (passPtr, groupIndex, groupPtr, dynamicOffsetCount, dynamicOffsetsPtr) => {
+      
+      var pass = WebGPU.getJsObject(passPtr);
+      var group = WebGPU.getJsObject(groupPtr);
+      if (dynamicOffsetCount == 0) {
+        pass.setBindGroup(groupIndex, group);
+      } else {
+        pass.setBindGroup(groupIndex, group, HEAPU32, ((dynamicOffsetsPtr)>>2), dynamicOffsetCount);
+      }
+    };
+
+  
+  var _wgpuComputePassEncoderSetPipeline = (passPtr, pipelinePtr) => {
+      var pass = WebGPU.getJsObject(passPtr);
+      var pipeline = WebGPU.getJsObject(pipelinePtr);
+      pass.setPipeline(pipeline);
+    };
+
+  
+  
+  var _wgpuDeviceCreateBindGroup = (devicePtr, descriptor) => {
+      
+  
+      function makeEntry(entryPtr) {
+        
+  
+        var bufferPtr = HEAPU32[(((entryPtr)+(8))>>2)];
+        var samplerPtr = HEAPU32[(((entryPtr)+(32))>>2)];
+        var textureViewPtr = HEAPU32[(((entryPtr)+(36))>>2)];
+        var externalTexturePtr = 0;
+        WebGPU.iterateExtensions(entryPtr, {
+          14: (ptr) => {
+            externalTexturePtr = HEAPU32[(((ptr)+(8))>>2)];
+          },
+        });
+  
+        var resource;
+        if (bufferPtr) {
+          // Note the sentinel UINT64_MAX will be read as -1.
+          var size = readI53FromI64((entryPtr)+(24));
+          if (size == -1) size = undefined;
+  
+          resource = {
+            "buffer": WebGPU.getJsObject(bufferPtr),
+            "offset": readI53FromI64((entryPtr)+(16)),
+            "size": size,
+          };
+        } else {
+          resource = WebGPU.getJsObject(samplerPtr || textureViewPtr || externalTexturePtr);
+        }
+        return {
+          "binding": HEAPU32[(((entryPtr)+(4))>>2)],
+          "resource": resource,
+        };
+      }
+  
+      function makeEntries(count, entriesPtrs) {
+        var entries = [];
+        for (var i = 0; i < count; ++i) {
+          entries.push(makeEntry(entriesPtrs +
+              40 * i));
+        }
+        return entries;
+      }
+  
+      var desc = {
+        "label": WebGPU.makeStringFromOptionalStringView(
+          descriptor + 4),
+        "layout": WebGPU.getJsObject(
+          HEAPU32[(((descriptor)+(12))>>2)]),
+        "entries": makeEntries(
+          HEAPU32[(((descriptor)+(16))>>2)],
+          HEAPU32[(((descriptor)+(20))>>2)]
+        ),
+      };
+  
+      var device = WebGPU.getJsObject(devicePtr);
+      var ptr = _emwgpuCreateBindGroup(0);
+      WebGPU.Internals.jsObjectInsert(ptr, device.createBindGroup(desc));
+      return ptr;
+    };
+
+  
+  
+  var _wgpuDeviceCreateBindGroupLayout = (devicePtr, descriptor) => {
+      
+  
+      function makeBufferEntry(substructPtr) {
+        var typeInt =
+          HEAPU32[(((substructPtr)+(4))>>2)];
+        if (!typeInt) return undefined;
+  
+        return {
+          "type": WebGPU.BufferBindingType[typeInt],
+          "hasDynamicOffset":
+            !!(HEAPU32[(((substructPtr)+(8))>>2)]),
+          "minBindingSize":
+            readI53FromI64((substructPtr)+(16)),
+        };
+      }
+  
+      function makeSamplerEntry(substructPtr) {
+        var typeInt =
+          HEAPU32[(((substructPtr)+(4))>>2)];
+        if (!typeInt) return undefined;
+  
+        return {
+          "type": WebGPU.SamplerBindingType[typeInt],
+        };
+      }
+  
+      function makeTextureEntry(substructPtr) {
+        var sampleTypeInt =
+          HEAPU32[(((substructPtr)+(4))>>2)];
+        if (!sampleTypeInt) return undefined;
+  
+        return {
+          "sampleType": WebGPU.TextureSampleType[sampleTypeInt],
+          "viewDimension": WebGPU.TextureViewDimension[HEAP32[(((substructPtr)+(8))>>2)]],
+          "multisampled":
+            !!(HEAPU32[(((substructPtr)+(12))>>2)]),
+        };
+      }
+  
+      function makeStorageTextureEntry(substructPtr) {
+        var accessInt =
+          HEAPU32[(((substructPtr)+(4))>>2)]
+        if (!accessInt) return undefined;
+  
+        return {
+          "access": WebGPU.StorageTextureAccess[accessInt],
+          "format": WebGPU.TextureFormat[HEAP32[(((substructPtr)+(8))>>2)]],
+          "viewDimension": WebGPU.TextureViewDimension[HEAP32[(((substructPtr)+(12))>>2)]],
+        };
+      }
+  
+      function makeEntry(entryPtr) {
+        
+  
+        var entry = {
+          "binding":
+            HEAPU32[(((entryPtr)+(4))>>2)],
+          "visibility":
+            HEAPU32[(((entryPtr)+(8))>>2)],
+          "buffer": makeBufferEntry(entryPtr + 24),
+          "sampler": makeSamplerEntry(entryPtr + 48),
+          "texture": makeTextureEntry(entryPtr + 56),
+          "storageTexture": makeStorageTextureEntry(entryPtr + 72),
+        };
+        WebGPU.iterateExtensions(entryPtr, {
+          13: (ptr) => {
+            entry["externalTexture"] = {};
+          },
+        });
+        return entry;
+      }
+  
+      function makeEntries(count, entriesPtrs) {
+        var entries = [];
+        for (var i = 0; i < count; ++i) {
+          entries.push(makeEntry(entriesPtrs +
+              88 * i));
+        }
+        return entries;
+      }
+  
+      var desc = {
+        "label": WebGPU.makeStringFromOptionalStringView(
+          descriptor + 4),
+        "entries": makeEntries(
+          HEAPU32[(((descriptor)+(12))>>2)],
+          HEAPU32[(((descriptor)+(16))>>2)]
+        ),
+      };
+  
+      var device = WebGPU.getJsObject(devicePtr);
+      var ptr = _emwgpuCreateBindGroupLayout(0);
+      WebGPU.Internals.jsObjectInsert(ptr, device.createBindGroupLayout(desc));
+      return ptr;
+    };
+
+  
+  
+  var _wgpuDeviceCreateCommandEncoder = (devicePtr, descriptor) => {
+      var desc;
+      if (descriptor) {
+        
+        desc = {
+          "label": WebGPU.makeStringFromOptionalStringView(
+            descriptor + 4),
+        };
+      }
+      var device = WebGPU.getJsObject(devicePtr);
+      var ptr = _emwgpuCreateCommandEncoder(0);
+      WebGPU.Internals.jsObjectInsert(ptr, device.createCommandEncoder(desc));
+      return ptr;
+    };
+
+  
+  
+  var _wgpuDeviceCreateComputePipeline = (devicePtr, descriptor) => {
+      var desc = WebGPU.makeComputePipelineDesc(descriptor);
+      var device = WebGPU.getJsObject(devicePtr);
+      var ptr = _emwgpuCreateComputePipeline(0);
+      WebGPU.Internals.jsObjectInsert(ptr, device.createComputePipeline(desc));
+      return ptr;
+    };
+
+  
+  
+  var _wgpuDeviceCreatePipelineLayout = (devicePtr, descriptor) => {
+      
+      var bglCount = HEAPU32[(((descriptor)+(12))>>2)];
+      var bglPtr = HEAPU32[(((descriptor)+(16))>>2)];
+      var bgls = [];
+      for (var i = 0; i < bglCount; ++i) {
+        bgls.push(WebGPU.getJsObject(
+          HEAPU32[(((bglPtr)+(4 * i))>>2)]));
+      }
+      var desc = {
+        "label": WebGPU.makeStringFromOptionalStringView(
+          descriptor + 4),
+        "bindGroupLayouts": bgls,
+      };
+  
+      var device = WebGPU.getJsObject(devicePtr);
+      var ptr = _emwgpuCreatePipelineLayout(0);
+      WebGPU.Internals.jsObjectInsert(ptr, device.createPipelineLayout(desc));
+      return ptr;
+    };
+
+  
+  
+  var _wgpuDeviceCreateRenderPipeline = (devicePtr, descriptor) => {
+      var desc = WebGPU.makeRenderPipelineDesc(descriptor);
+      var device = WebGPU.getJsObject(devicePtr);
+      var ptr = _emwgpuCreateRenderPipeline(0);
+      WebGPU.Internals.jsObjectInsert(ptr, device.createRenderPipeline(desc));
+      return ptr;
+    };
+
+  
+  
+  var _wgpuDeviceCreateSampler = (devicePtr, descriptor) => {
+      var desc;
+      if (descriptor) {
+        
+  
+        desc = {
+          "label": WebGPU.makeStringFromOptionalStringView(
+            descriptor + 4),
+          "addressModeU": WebGPU.AddressMode[HEAP32[(((descriptor)+(12))>>2)]],
+          "addressModeV": WebGPU.AddressMode[HEAP32[(((descriptor)+(16))>>2)]],
+          "addressModeW": WebGPU.AddressMode[HEAP32[(((descriptor)+(20))>>2)]],
+          "magFilter": WebGPU.FilterMode[HEAP32[(((descriptor)+(24))>>2)]],
+          "minFilter": WebGPU.FilterMode[HEAP32[(((descriptor)+(28))>>2)]],
+          "mipmapFilter": WebGPU.MipmapFilterMode[HEAP32[(((descriptor)+(32))>>2)]],
+          "lodMinClamp": HEAPF32[(((descriptor)+(36))>>2)],
+          "lodMaxClamp": HEAPF32[(((descriptor)+(40))>>2)],
+          "compare": WebGPU.CompareFunction[HEAP32[(((descriptor)+(44))>>2)]],
+          "maxAnisotropy": HEAPU16[(((descriptor)+(48))>>1)],
+        };
+      }
+  
+      var device = WebGPU.getJsObject(devicePtr);
+      var ptr = _emwgpuCreateSampler(0);
+      WebGPU.Internals.jsObjectInsert(ptr, device.createSampler(desc));
+      return ptr;
+    };
+
+  
+  
+  var _wgpuDeviceCreateTexture = (devicePtr, descriptor) => {
+      
+      var nextInChainPtr = HEAPU32[((descriptor)>>2)];
+  
+      var textureBindingViewDimension;
+      if (nextInChainPtr !== 0) {
+        var sType = HEAP32[(((nextInChainPtr)+(4))>>2)];
+        var textureBindingViewDimensionDescriptor = nextInChainPtr;
+        
+        textureBindingViewDimension = WebGPU.TextureViewDimension[HEAP32[(((textureBindingViewDimensionDescriptor)+(8))>>2)]];
+      }
+  
+      var desc = {
+        "label": WebGPU.makeStringFromOptionalStringView(
+          descriptor + 4),
+        "size": WebGPU.makeExtent3D(descriptor + 28),
+        "mipLevelCount": HEAPU32[(((descriptor)+(44))>>2)],
+        "sampleCount": HEAPU32[(((descriptor)+(48))>>2)],
+        "dimension": WebGPU.TextureDimension[HEAP32[(((descriptor)+(24))>>2)]],
+        "format": WebGPU.TextureFormat[HEAP32[(((descriptor)+(40))>>2)]],
+        "usage": HEAPU32[(((descriptor)+(16))>>2)],
+        "textureBindingViewDimension": textureBindingViewDimension,
+      };
+  
+      var viewFormatCount = HEAPU32[(((descriptor)+(52))>>2)];
+      if (viewFormatCount) {
+        var viewFormatsPtr = HEAPU32[(((descriptor)+(56))>>2)];
+        // viewFormatsPtr pointer to an array of TextureFormat which is an enum of size uint32_t
+        desc['viewFormats'] = Array.from(HEAP32.subarray((((viewFormatsPtr)>>2)), ((viewFormatsPtr + viewFormatCount * 4)>>2)),
+          format => WebGPU.TextureFormat[format]);
+      }
+  
+      var device = WebGPU.getJsObject(devicePtr);
+      var ptr = _emwgpuCreateTexture(0);
+      WebGPU.Internals.jsObjectInsert(ptr, device.createTexture(desc));
+      return ptr;
+    };
+
+  
+  var _wgpuDeviceGetLimits = (devicePtr, limitsOutPtr) => {
+      var device = WebGPU.getJsObject(devicePtr);
+      WebGPU.fillLimitStruct(device.limits, limitsOutPtr);
+      return 1;
+    };
+
+  
+  var _wgpuDeviceHasFeature = (devicePtr, featureEnumValue) => {
+      var device = WebGPU.getJsObject(devicePtr);
+      return device.features.has(WebGPU.FeatureName[featureEnumValue]);
+    };
+
+  
+  
+  
+  
+  
+  var _wgpuInstanceCreateSurface = (instancePtr, descriptor) => {
+      
+      var nextInChainPtr = HEAPU32[((descriptor)>>2)];
+      var sourceCanvasHTMLSelector = nextInChainPtr;
+  
+      
+      var selectorPtr = HEAPU32[(((sourceCanvasHTMLSelector)+(8))>>2)];
+      
+      var canvas = Module['godotWebGPUCanvas'];
+      if (!canvas || UTF8ToString(selectorPtr) !== Module['godotWebGPUCanvasSelector']) {
+        canvas = findCanvasEventTarget(selectorPtr);
+      }
+      var context = canvas.getContext('webgpu');
+      if (!context) return 0;
+  
+      context.surfaceLabelWebGPU = WebGPU.makeStringFromOptionalStringView(
+        descriptor + 4
+      );
+  
+      var ptr = _emwgpuCreateSurface(0);
+      WebGPU.Internals.jsObjectInsert(ptr, context);
+      return ptr;
+    };
+
+  
+  var _wgpuQueueSubmit = (queuePtr, commandCount, commands) => {
+      var queue = WebGPU.getJsObject(queuePtr);
+      var cmds = Array.from(HEAP32.subarray((((commands)>>2)), ((commands + commandCount * 4)>>2)),
+        (id) => WebGPU.getJsObject(id));
+      queue.submit(cmds);
+    };
+
+  
+  
+  function _wgpuQueueWriteBuffer(queuePtr, bufferPtr, bufferOffset, data, size) {
+    bufferOffset = bigintToI53Checked(bufferOffset);
+  
+    
+      var queue = WebGPU.getJsObject(queuePtr);
+      var buffer = WebGPU.getJsObject(bufferPtr);
+      // There is a size limitation for ArrayBufferView. Work around by passing in a subarray
+      // instead of the whole heap. crbug.com/1201109
+      var subarray = HEAPU8.subarray(data, data + size);
+      queue.writeBuffer(buffer, bufferOffset, subarray, 0, size);
+    ;
+  }
+
+  
+  var _wgpuQueueWriteTexture = (queuePtr, destinationPtr, data, dataSize, dataLayoutPtr, writeSizePtr) => {
+      var queue = WebGPU.getJsObject(queuePtr);
+  
+      var destination = WebGPU.makeTexelCopyTextureInfo(destinationPtr);
+      var dataLayout = WebGPU.makeTexelCopyBufferLayout(dataLayoutPtr);
+      var writeSize = WebGPU.makeExtent3D(writeSizePtr);
+      // This subarray isn't strictly necessary, but helps work around an issue
+      // where Chromium makes a copy of the entire heap. crbug.com/1134457
+      var subarray = HEAPU8.subarray(data, data + dataSize);
+      queue.writeTexture(destination, subarray, dataLayout, writeSize);
+    };
+
+  
+  var _wgpuRenderPassEncoderDraw = (passPtr, vertexCount, instanceCount, firstVertex, firstInstance) => {
+      
+      
+      firstVertex >>>= 0;
+      firstInstance >>>= 0;
+      var pass = WebGPU.getJsObject(passPtr);
+      pass.draw(vertexCount, instanceCount, firstVertex, firstInstance);
+    };
+
+  
+  var _wgpuRenderPassEncoderDrawIndexed = (passPtr, indexCount, instanceCount, firstIndex, baseVertex, firstInstance) => {
+      
+      
+      firstIndex >>>= 0;
+      firstInstance >>>= 0;
+      var pass = WebGPU.getJsObject(passPtr);
+      pass.drawIndexed(indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
+    };
+
+  
+  
+  function _wgpuRenderPassEncoderDrawIndexedIndirect(passPtr, indirectBufferPtr, indirectOffset) {
+    indirectOffset = bigintToI53Checked(indirectOffset);
+  
+    
+      var pass = WebGPU.getJsObject(passPtr);
+      var indirectBuffer = WebGPU.getJsObject(indirectBufferPtr);
+      pass.drawIndexedIndirect(indirectBuffer, indirectOffset);
+    ;
+  }
+
+  
+  
+  function _wgpuRenderPassEncoderDrawIndirect(passPtr, indirectBufferPtr, indirectOffset) {
+    indirectOffset = bigintToI53Checked(indirectOffset);
+  
+    
+      var pass = WebGPU.getJsObject(passPtr);
+      var indirectBuffer = WebGPU.getJsObject(indirectBufferPtr);
+      pass.drawIndirect(indirectBuffer, indirectOffset);
+    ;
+  }
+
+  
+  var _wgpuRenderPassEncoderEnd = (encoderPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.end();
+    };
+
+  
+  var _wgpuRenderPassEncoderInsertDebugMarker = (encoderPtr, markerLabelPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.insertDebugMarker(WebGPU.makeStringFromStringView(markerLabelPtr));
+    };
+
+  
+  var _wgpuRenderPassEncoderPopDebugGroup = (encoderPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.popDebugGroup();
+    };
+
+  
+  var _wgpuRenderPassEncoderPushDebugGroup = (encoderPtr, groupLabelPtr) => {
+      var encoder = WebGPU.getJsObject(encoderPtr);
+      encoder.pushDebugGroup(WebGPU.makeStringFromStringView(groupLabelPtr));
+    };
+
+  
+  var _wgpuRenderPassEncoderSetBindGroup = (passPtr, groupIndex, groupPtr, dynamicOffsetCount, dynamicOffsetsPtr) => {
+      
+      var pass = WebGPU.getJsObject(passPtr);
+      var group = WebGPU.getJsObject(groupPtr);
+      if (dynamicOffsetCount == 0) {
+        pass.setBindGroup(groupIndex, group);
+      } else {
+        pass.setBindGroup(groupIndex, group, HEAPU32, ((dynamicOffsetsPtr)>>2), dynamicOffsetCount);
+      }
+    };
+
+  
+  var _wgpuRenderPassEncoderSetBlendConstant = (passPtr, colorPtr) => {
+      var pass = WebGPU.getJsObject(passPtr);
+      var color = WebGPU.makeColor(colorPtr);
+      pass.setBlendConstant(color);
+    };
+
+  
+  
+  function _wgpuRenderPassEncoderSetIndexBuffer(passPtr, bufferPtr, format, offset, size) {
+    offset = bigintToI53Checked(offset);
+    size = bigintToI53Checked(size);
+  
+    
+      var pass = WebGPU.getJsObject(passPtr);
+      var buffer = WebGPU.getJsObject(bufferPtr);
+      if (size == -1) size = undefined;
+      pass.setIndexBuffer(buffer, WebGPU.IndexFormat[format], offset, size);
+    ;
+  }
+
+  
+  var _wgpuRenderPassEncoderSetPipeline = (passPtr, pipelinePtr) => {
+      var pass = WebGPU.getJsObject(passPtr);
+      var pipeline = WebGPU.getJsObject(pipelinePtr);
+      pass.setPipeline(pipeline);
+    };
+
+  
+  var _wgpuRenderPassEncoderSetScissorRect = (passPtr, x, y, w, h) => {
+      
+      
+      
+      
+      var pass = WebGPU.getJsObject(passPtr);
+      pass.setScissorRect(x, y, w, h);
+    };
+
+  
+  var _wgpuRenderPassEncoderSetStencilReference = (passPtr, reference) => {
+      reference >>>= 0;
+      var pass = WebGPU.getJsObject(passPtr);
+      pass.setStencilReference(reference);
+    };
+
+  
+  
+  function _wgpuRenderPassEncoderSetVertexBuffer(passPtr, slot, bufferPtr, offset, size) {
+    offset = bigintToI53Checked(offset);
+    size = bigintToI53Checked(size);
+  
+    
+      
+      var pass = WebGPU.getJsObject(passPtr);
+      var buffer = WebGPU.getJsObject(bufferPtr);
+      if (size == -1) size = undefined;
+      pass.setVertexBuffer(slot, buffer, offset, size);
+    ;
+  }
+
+  
+  var _wgpuRenderPassEncoderSetViewport = (passPtr, x, y, w, h, minDepth, maxDepth) => {
+      var pass = WebGPU.getJsObject(passPtr);
+      pass.setViewport(x, y, w, h, minDepth, maxDepth);
+    };
+
+  
+  var _wgpuSurfaceConfigure = (surfacePtr, config) => {
+      
+      var context = WebGPU.getJsObject(surfacePtr);
+  
+      var canvasSize = [
+        HEAPU32[(((config)+(24))>>2)],
+        HEAPU32[(((config)+(28))>>2)]
+      ];
+  
+      if (canvasSize[0] !== 0) {
+        context["canvas"]["width"] = canvasSize[0];
+      }
+  
+      if (canvasSize[1] !== 0) {
+        context["canvas"]["height"] = canvasSize[1];
+      }
+  
+      var configuration = {
+        "device": WebGPU.getJsObject(HEAPU32[(((config)+(4))>>2)]),
+        "format": WebGPU.TextureFormat[HEAP32[(((config)+(8))>>2)]],
+        "usage": HEAPU32[(((config)+(16))>>2)],
+        "alphaMode": WebGPU.CompositeAlphaMode[HEAP32[(((config)+(40))>>2)]],
+      };
+  
+      var viewFormatCount = HEAPU32[(((config)+(32))>>2)];
+      if (viewFormatCount) {
+        var viewFormatsPtr = HEAPU32[(((config)+(36))>>2)];
+        // viewFormatsPtr pointer to an array of TextureFormat which is an enum of size uint32_t
+        configuration['viewFormats'] = Array.from(HEAP32.subarray((((viewFormatsPtr)>>2)), ((viewFormatsPtr + viewFormatCount * 4)>>2)),
+          format => WebGPU.TextureFormat[format]);
+      }
+  
+      {
+        var nextInChainPtr = HEAPU32[((config)>>2)];
+  
+        if (nextInChainPtr !== 0) {
+          var sType = HEAP32[(((nextInChainPtr)+(4))>>2)];
+          var surfaceColorManagement = nextInChainPtr;
+          
+          configuration.colorSpace = WebGPU.PredefinedColorSpace[HEAP32[(((surfaceColorManagement)+(8))>>2)]];
+          configuration.toneMapping = {
+            mode: WebGPU.ToneMappingMode[HEAP32[(((surfaceColorManagement)+(12))>>2)]],
+          };
+        }
+      }
+  
+      context.configure(configuration);
+    };
+
+  
+  
+  var _wgpuSurfaceGetCurrentTexture = (surfacePtr, surfaceTexturePtr) => {
+      
+      var context = WebGPU.getJsObject(surfacePtr);
+  
+      try {
+        var texturePtr = _emwgpuCreateTexture(0);
+        WebGPU.Internals.jsObjectInsert(texturePtr, context.getCurrentTexture());
+        HEAPU32[(((surfaceTexturePtr)+(4))>>2)] = texturePtr;
+        HEAP32[(((surfaceTexturePtr)+(8))>>2)] = 1;
+      } catch (ex) {
+        HEAPU32[(((surfaceTexturePtr)+(4))>>2)] = 0;
+        HEAP32[(((surfaceTexturePtr)+(8))>>2)] = 6;
+      }
+    };
+
+  
+  var _wgpuSurfaceUnconfigure = (surfacePtr) => {
+      var context = WebGPU.getJsObject(surfacePtr);
+      context.unconfigure();
+    };
+
+  
+  
+  var _wgpuTextureCreateView = (texturePtr, descriptor) => {
+      var desc;
+      if (descriptor) {
+        var swizzle;
+        var nextInChainPtr = HEAPU32[((descriptor)>>2)];
+        if (nextInChainPtr !== 0) {
+          var sType = HEAP32[(((nextInChainPtr)+(4))>>2)];
+          var swizzleDescriptor = nextInChainPtr;
+          
+          var swizzlePtr = swizzleDescriptor + 8;
+          var r = WebGPU.ComponentSwizzle[HEAP32[((swizzlePtr)>>2)]] || 'r';
+          var g = WebGPU.ComponentSwizzle[HEAP32[(((swizzlePtr)+(4))>>2)]] || 'g';
+          var b = WebGPU.ComponentSwizzle[HEAP32[(((swizzlePtr)+(8))>>2)]] || 'b';
+          var a = WebGPU.ComponentSwizzle[HEAP32[(((swizzlePtr)+(12))>>2)]] || 'a';
+          swizzle = `${r}${g}${b}${a}`;
+        }
+  
+        var mipLevelCount = HEAPU32[(((descriptor)+(24))>>2)];
+        var arrayLayerCount = HEAPU32[(((descriptor)+(32))>>2)];
+        desc = {
+          "label": WebGPU.makeStringFromOptionalStringView(
+            descriptor + 4),
+          "format": WebGPU.TextureFormat[HEAP32[(((descriptor)+(12))>>2)]],
+          "dimension": WebGPU.TextureViewDimension[HEAP32[(((descriptor)+(16))>>2)]],
+          "baseMipLevel": HEAPU32[(((descriptor)+(20))>>2)],
+          "mipLevelCount": mipLevelCount === 4294967295 ? undefined : mipLevelCount,
+          "baseArrayLayer": HEAPU32[(((descriptor)+(28))>>2)],
+          "arrayLayerCount": arrayLayerCount === 4294967295 ? undefined : arrayLayerCount,
+          "aspect": WebGPU.TextureAspect[HEAP32[(((descriptor)+(36))>>2)]],
+          "usage": HEAPU32[(((descriptor)+(40))>>2)],
+          "swizzle": swizzle,
+        };
+      }
+  
+      var texture = WebGPU.getJsObject(texturePtr);
+      var ptr = _emwgpuCreateTextureView(0);
+      WebGPU.Internals.jsObjectInsert(ptr, texture.createView(desc));
+      return ptr;
+    };
+
+  
+  var _wgpuTextureGetHeight = (texturePtr) => {
+      var texture = WebGPU.getJsObject(texturePtr);
+      return texture.height;
+    };
+
+  
+  var _wgpuTextureGetWidth = (texturePtr) => {
+      var texture = WebGPU.getJsObject(texturePtr);
+      return texture.width;
+    };
+
+
+
+
 
 
 
@@ -14463,13 +16216,14 @@ var miniTempWebGLFloatBuffersStorage = new Float32Array(288);
   for (/**@suppress{duplicate}*/var i = 0; i < 288; ++i) {
     miniTempWebGLFloatBuffers[i] = miniTempWebGLFloatBuffersStorage.subarray(0, i+1);
   };
-Module["request_quit"] = function() { GodotOS.request_quit() };Module["onExit"] = GodotOS.cleanup;GodotOS._fs_sync_promise = Promise.resolve();;
+Module["request_quit"] = function() { GodotOS.request_quit() };Module["force_quit"] = function(code) { _emscripten_force_exit(code ?? 1) };Module["onExit"] = GodotOS.cleanup;GodotOS._fs_sync_promise = Promise.resolve();;
 Module["initConfig"] = GodotConfig.init_config;;
 Module["initFS"] = GodotFS.init;Module["copyToFS"] = GodotFS.copy_to_fs;;
 GodotOS.atexit(function(resolve, reject) { GodotDisplayCursor.clear(); resolve(); }, true);;
 GodotOS.atexit(function(resolve, reject) { GodotEventListeners.clear(); resolve(); }, true);;
 GodotOS.atexit(function(resolve, reject) { GodotDisplayVK.clear(); resolve(); }, true);;
 GodotOS.atexit(function(resolve, reject) { GodotIME.clear(); resolve(); }, true);;
+if (typeof PThread !== "undefined") { const initTLS = PThread.threadInitTLS; PThread.threadInitTLS = () => { initTLS(); wasmExports["godot_web_sync_side_modules"](); }; };
 GodotJSWrapper.proxies = new Map();;
 GodotOS.atexit(function(resolve, reject) { GodotWebXR.reset(); resolve(); });;
 var wasmImports = {
@@ -14548,6 +16302,12 @@ var wasmImports = {
   /** @export */
   abort: _abort,
   /** @export */
+  emscripten_asm_const_async_on_main_thread: _emscripten_asm_const_async_on_main_thread,
+  /** @export */
+  emscripten_asm_const_int: _emscripten_asm_const_int,
+  /** @export */
+  emscripten_asm_const_ptr: _emscripten_asm_const_ptr,
+  /** @export */
   emscripten_async_call: _emscripten_async_call,
   /** @export */
   emscripten_cancel_main_loop: _emscripten_cancel_main_loop,
@@ -14559,6 +16319,8 @@ var wasmImports = {
   emscripten_get_heap_max: _emscripten_get_heap_max,
   /** @export */
   emscripten_get_now: _emscripten_get_now,
+  /** @export */
+  emscripten_has_asyncify: _emscripten_has_asyncify,
   /** @export */
   emscripten_resize_heap: _emscripten_resize_heap,
   /** @export */
@@ -14577,6 +16339,28 @@ var wasmImports = {
   emscripten_webgl_get_supported_extensions: _emscripten_webgl_get_supported_extensions,
   /** @export */
   emscripten_webgl_make_context_current: _emscripten_webgl_make_context_current,
+  /** @export */
+  emwgpuBufferGetConstMappedRange: _emwgpuBufferGetConstMappedRange,
+  /** @export */
+  emwgpuBufferGetMappedRange: _emwgpuBufferGetMappedRange,
+  /** @export */
+  emwgpuBufferMapAsync: _emwgpuBufferMapAsync,
+  /** @export */
+  emwgpuBufferUnmap: _emwgpuBufferUnmap,
+  /** @export */
+  emwgpuDelete: _emwgpuDelete,
+  /** @export */
+  emwgpuDeviceCreateBuffer: _emwgpuDeviceCreateBuffer,
+  /** @export */
+  emwgpuDeviceCreateRenderPipelineAsync: _emwgpuDeviceCreateRenderPipelineAsync,
+  /** @export */
+  emwgpuDeviceCreateShaderModule: _emwgpuDeviceCreateShaderModule,
+  /** @export */
+  emwgpuDeviceDestroy: _emwgpuDeviceDestroy,
+  /** @export */
+  emwgpuQueueOnSubmittedWorkDone: _emwgpuQueueOnSubmittedWorkDone,
+  /** @export */
+  emwgpuSetLabel: _emwgpuSetLabel,
   /** @export */
   environ_get: _environ_get,
   /** @export */
@@ -14599,6 +16383,8 @@ var wasmImports = {
   fd_sync: _fd_sync,
   /** @export */
   fd_write: _fd_write,
+  /** @export */
+  getentropy: _getentropy,
   /** @export */
   glActiveTexture: _glActiveTexture,
   /** @export */
@@ -14786,6 +16572,8 @@ var wasmImports = {
   /** @export */
   glTexStorage2D: _glTexStorage2D,
   /** @export */
+  glTexSubImage2D: _glTexSubImage2D,
+  /** @export */
   glTexSubImage3D: _glTexSubImage3D,
   /** @export */
   glTransformFeedbackVaryings: _glTransformFeedbackVaryings,
@@ -14896,11 +16684,23 @@ var wasmImports = {
   /** @export */
   godot_js_config_locale_get: _godot_js_config_locale_get,
   /** @export */
+  godot_js_config_pid_get: _godot_js_config_pid_get,
+  /** @export */
+  godot_js_debugger_active: _godot_js_debugger_active,
+  /** @export */
+  godot_js_debugger_bind: _godot_js_debugger_bind,
+  /** @export */
+  godot_js_debugger_post: _godot_js_debugger_post,
+  /** @export */
+  godot_js_debugger_unbind: _godot_js_debugger_unbind,
+  /** @export */
   godot_js_display_alert: _godot_js_display_alert,
   /** @export */
   godot_js_display_canvas_focus: _godot_js_display_canvas_focus,
   /** @export */
   godot_js_display_canvas_is_focused: _godot_js_display_canvas_is_focused,
+  /** @export */
+  godot_js_display_canvas_size_get: _godot_js_display_canvas_size_get,
   /** @export */
   godot_js_display_clipboard_get: _godot_js_display_clipboard_get,
   /** @export */
@@ -15028,6 +16828,8 @@ var wasmImports = {
   /** @export */
   godot_js_os_hw_concurrency_get: _godot_js_os_hw_concurrency_get,
   /** @export */
+  godot_js_os_kill: _godot_js_os_kill,
+  /** @export */
   godot_js_os_request_quit_cb: _godot_js_os_request_quit_cb,
   /** @export */
   godot_js_os_shell_open: _godot_js_os_shell_open,
@@ -15142,6 +16944,8 @@ var wasmImports = {
   /** @export */
   godot_webgl2_glGetBufferSubData: _godot_webgl2_glGetBufferSubData,
   /** @export */
+  godot_webxr_commit_render_target: _godot_webxr_commit_render_target,
+  /** @export */
   godot_webxr_get_bounds_geometry: _godot_webxr_get_bounds_geometry,
   /** @export */
   godot_webxr_get_color_texture: _godot_webxr_get_color_texture,
@@ -15180,7 +16984,117 @@ var wasmImports = {
   /** @export */
   strftime: _strftime,
   /** @export */
-  strftime_l: _strftime_l
+  strftime_l: _strftime_l,
+  /** @export */
+  wgpuCommandEncoderBeginComputePass: _wgpuCommandEncoderBeginComputePass,
+  /** @export */
+  wgpuCommandEncoderBeginRenderPass: _wgpuCommandEncoderBeginRenderPass,
+  /** @export */
+  wgpuCommandEncoderClearBuffer: _wgpuCommandEncoderClearBuffer,
+  /** @export */
+  wgpuCommandEncoderCopyBufferToBuffer: _wgpuCommandEncoderCopyBufferToBuffer,
+  /** @export */
+  wgpuCommandEncoderCopyBufferToTexture: _wgpuCommandEncoderCopyBufferToTexture,
+  /** @export */
+  wgpuCommandEncoderCopyTextureToBuffer: _wgpuCommandEncoderCopyTextureToBuffer,
+  /** @export */
+  wgpuCommandEncoderCopyTextureToTexture: _wgpuCommandEncoderCopyTextureToTexture,
+  /** @export */
+  wgpuCommandEncoderFinish: _wgpuCommandEncoderFinish,
+  /** @export */
+  wgpuCommandEncoderInsertDebugMarker: _wgpuCommandEncoderInsertDebugMarker,
+  /** @export */
+  wgpuCommandEncoderPopDebugGroup: _wgpuCommandEncoderPopDebugGroup,
+  /** @export */
+  wgpuCommandEncoderPushDebugGroup: _wgpuCommandEncoderPushDebugGroup,
+  /** @export */
+  wgpuComputePassEncoderDispatchWorkgroups: _wgpuComputePassEncoderDispatchWorkgroups,
+  /** @export */
+  wgpuComputePassEncoderDispatchWorkgroupsIndirect: _wgpuComputePassEncoderDispatchWorkgroupsIndirect,
+  /** @export */
+  wgpuComputePassEncoderEnd: _wgpuComputePassEncoderEnd,
+  /** @export */
+  wgpuComputePassEncoderInsertDebugMarker: _wgpuComputePassEncoderInsertDebugMarker,
+  /** @export */
+  wgpuComputePassEncoderPopDebugGroup: _wgpuComputePassEncoderPopDebugGroup,
+  /** @export */
+  wgpuComputePassEncoderPushDebugGroup: _wgpuComputePassEncoderPushDebugGroup,
+  /** @export */
+  wgpuComputePassEncoderSetBindGroup: _wgpuComputePassEncoderSetBindGroup,
+  /** @export */
+  wgpuComputePassEncoderSetPipeline: _wgpuComputePassEncoderSetPipeline,
+  /** @export */
+  wgpuDeviceCreateBindGroup: _wgpuDeviceCreateBindGroup,
+  /** @export */
+  wgpuDeviceCreateBindGroupLayout: _wgpuDeviceCreateBindGroupLayout,
+  /** @export */
+  wgpuDeviceCreateCommandEncoder: _wgpuDeviceCreateCommandEncoder,
+  /** @export */
+  wgpuDeviceCreateComputePipeline: _wgpuDeviceCreateComputePipeline,
+  /** @export */
+  wgpuDeviceCreatePipelineLayout: _wgpuDeviceCreatePipelineLayout,
+  /** @export */
+  wgpuDeviceCreateRenderPipeline: _wgpuDeviceCreateRenderPipeline,
+  /** @export */
+  wgpuDeviceCreateSampler: _wgpuDeviceCreateSampler,
+  /** @export */
+  wgpuDeviceCreateTexture: _wgpuDeviceCreateTexture,
+  /** @export */
+  wgpuDeviceGetLimits: _wgpuDeviceGetLimits,
+  /** @export */
+  wgpuDeviceHasFeature: _wgpuDeviceHasFeature,
+  /** @export */
+  wgpuInstanceCreateSurface: _wgpuInstanceCreateSurface,
+  /** @export */
+  wgpuQueueSubmit: _wgpuQueueSubmit,
+  /** @export */
+  wgpuQueueWriteBuffer: _wgpuQueueWriteBuffer,
+  /** @export */
+  wgpuQueueWriteTexture: _wgpuQueueWriteTexture,
+  /** @export */
+  wgpuRenderPassEncoderDraw: _wgpuRenderPassEncoderDraw,
+  /** @export */
+  wgpuRenderPassEncoderDrawIndexed: _wgpuRenderPassEncoderDrawIndexed,
+  /** @export */
+  wgpuRenderPassEncoderDrawIndexedIndirect: _wgpuRenderPassEncoderDrawIndexedIndirect,
+  /** @export */
+  wgpuRenderPassEncoderDrawIndirect: _wgpuRenderPassEncoderDrawIndirect,
+  /** @export */
+  wgpuRenderPassEncoderEnd: _wgpuRenderPassEncoderEnd,
+  /** @export */
+  wgpuRenderPassEncoderInsertDebugMarker: _wgpuRenderPassEncoderInsertDebugMarker,
+  /** @export */
+  wgpuRenderPassEncoderPopDebugGroup: _wgpuRenderPassEncoderPopDebugGroup,
+  /** @export */
+  wgpuRenderPassEncoderPushDebugGroup: _wgpuRenderPassEncoderPushDebugGroup,
+  /** @export */
+  wgpuRenderPassEncoderSetBindGroup: _wgpuRenderPassEncoderSetBindGroup,
+  /** @export */
+  wgpuRenderPassEncoderSetBlendConstant: _wgpuRenderPassEncoderSetBlendConstant,
+  /** @export */
+  wgpuRenderPassEncoderSetIndexBuffer: _wgpuRenderPassEncoderSetIndexBuffer,
+  /** @export */
+  wgpuRenderPassEncoderSetPipeline: _wgpuRenderPassEncoderSetPipeline,
+  /** @export */
+  wgpuRenderPassEncoderSetScissorRect: _wgpuRenderPassEncoderSetScissorRect,
+  /** @export */
+  wgpuRenderPassEncoderSetStencilReference: _wgpuRenderPassEncoderSetStencilReference,
+  /** @export */
+  wgpuRenderPassEncoderSetVertexBuffer: _wgpuRenderPassEncoderSetVertexBuffer,
+  /** @export */
+  wgpuRenderPassEncoderSetViewport: _wgpuRenderPassEncoderSetViewport,
+  /** @export */
+  wgpuSurfaceConfigure: _wgpuSurfaceConfigure,
+  /** @export */
+  wgpuSurfaceGetCurrentTexture: _wgpuSurfaceGetCurrentTexture,
+  /** @export */
+  wgpuSurfaceUnconfigure: _wgpuSurfaceUnconfigure,
+  /** @export */
+  wgpuTextureCreateView: _wgpuTextureCreateView,
+  /** @export */
+  wgpuTextureGetHeight: _wgpuTextureGetHeight,
+  /** @export */
+  wgpuTextureGetWidth: _wgpuTextureGetWidth
 };
 var wasmExports = createWasm();
 var ___wasm_call_ctors = () => (___wasm_call_ctors = wasmExports['__wasm_call_ctors'])();
@@ -15192,13 +17106,47 @@ var _malloc = (a0) => (_malloc = wasmExports['malloc'])(a0);
 var _fflush = (a0) => (_fflush = wasmExports['fflush'])(a0);
 var _htons = (a0) => (_htons = wasmExports['htons'])(a0);
 var _ntohs = (a0) => (_ntohs = wasmExports['ntohs'])(a0);
+var _emwgpuCreateBindGroup = (a0) => (_emwgpuCreateBindGroup = wasmExports['emwgpuCreateBindGroup'])(a0);
+var _emwgpuCreateBindGroupLayout = (a0) => (_emwgpuCreateBindGroupLayout = wasmExports['emwgpuCreateBindGroupLayout'])(a0);
+var _emwgpuCreateCommandBuffer = (a0) => (_emwgpuCreateCommandBuffer = wasmExports['emwgpuCreateCommandBuffer'])(a0);
+var _emwgpuCreateCommandEncoder = (a0) => (_emwgpuCreateCommandEncoder = wasmExports['emwgpuCreateCommandEncoder'])(a0);
+var _emwgpuCreateComputePassEncoder = (a0) => (_emwgpuCreateComputePassEncoder = wasmExports['emwgpuCreateComputePassEncoder'])(a0);
+var _emwgpuCreateComputePipeline = (a0) => (_emwgpuCreateComputePipeline = wasmExports['emwgpuCreateComputePipeline'])(a0);
+var _emwgpuCreateExternalTexture = (a0) => (_emwgpuCreateExternalTexture = wasmExports['emwgpuCreateExternalTexture'])(a0);
+var _emwgpuCreatePipelineLayout = (a0) => (_emwgpuCreatePipelineLayout = wasmExports['emwgpuCreatePipelineLayout'])(a0);
+var _emwgpuCreateQuerySet = (a0) => (_emwgpuCreateQuerySet = wasmExports['emwgpuCreateQuerySet'])(a0);
+var _emwgpuCreateRenderBundle = (a0) => (_emwgpuCreateRenderBundle = wasmExports['emwgpuCreateRenderBundle'])(a0);
+var _emwgpuCreateRenderBundleEncoder = (a0) => (_emwgpuCreateRenderBundleEncoder = wasmExports['emwgpuCreateRenderBundleEncoder'])(a0);
+var _emwgpuCreateRenderPassEncoder = (a0) => (_emwgpuCreateRenderPassEncoder = wasmExports['emwgpuCreateRenderPassEncoder'])(a0);
+var _emwgpuCreateRenderPipeline = (a0) => (_emwgpuCreateRenderPipeline = wasmExports['emwgpuCreateRenderPipeline'])(a0);
+var _emwgpuCreateSampler = (a0) => (_emwgpuCreateSampler = wasmExports['emwgpuCreateSampler'])(a0);
+var _emwgpuCreateSurface = (a0) => (_emwgpuCreateSurface = wasmExports['emwgpuCreateSurface'])(a0);
+var _emwgpuCreateTexture = (a0) => (_emwgpuCreateTexture = wasmExports['emwgpuCreateTexture'])(a0);
+var _emwgpuCreateTextureView = (a0) => (_emwgpuCreateTextureView = wasmExports['emwgpuCreateTextureView'])(a0);
+var _emwgpuCreateAdapter = (a0) => (_emwgpuCreateAdapter = wasmExports['emwgpuCreateAdapter'])(a0);
+var _emwgpuImportBuffer = (a0) => (_emwgpuImportBuffer = wasmExports['emwgpuImportBuffer'])(a0);
+var _emwgpuCreateDevice = (a0, a1) => (_emwgpuCreateDevice = wasmExports['emwgpuCreateDevice'])(a0, a1);
+var _emwgpuCreateQueue = (a0) => (_emwgpuCreateQueue = wasmExports['emwgpuCreateQueue'])(a0);
+var _emwgpuCreateShaderModule = (a0) => (_emwgpuCreateShaderModule = wasmExports['emwgpuCreateShaderModule'])(a0);
+var _emwgpuOnCompilationInfoCompleted = (a0, a1, a2) => (_emwgpuOnCompilationInfoCompleted = wasmExports['emwgpuOnCompilationInfoCompleted'])(a0, a1, a2);
+var _emwgpuOnCreateComputePipelineCompleted = (a0, a1, a2, a3) => (_emwgpuOnCreateComputePipelineCompleted = wasmExports['emwgpuOnCreateComputePipelineCompleted'])(a0, a1, a2, a3);
+var _emwgpuOnCreateRenderPipelineCompleted = (a0, a1, a2, a3) => (_emwgpuOnCreateRenderPipelineCompleted = wasmExports['emwgpuOnCreateRenderPipelineCompleted'])(a0, a1, a2, a3);
+var _emwgpuOnDeviceLostCompleted = (a0, a1, a2) => (_emwgpuOnDeviceLostCompleted = wasmExports['emwgpuOnDeviceLostCompleted'])(a0, a1, a2);
+var _emwgpuOnMapAsyncCompleted = (a0, a1, a2) => (_emwgpuOnMapAsyncCompleted = wasmExports['emwgpuOnMapAsyncCompleted'])(a0, a1, a2);
+var _emwgpuOnPopErrorScopeCompleted = (a0, a1, a2, a3) => (_emwgpuOnPopErrorScopeCompleted = wasmExports['emwgpuOnPopErrorScopeCompleted'])(a0, a1, a2, a3);
+var _emwgpuOnRequestAdapterCompleted = (a0, a1, a2, a3) => (_emwgpuOnRequestAdapterCompleted = wasmExports['emwgpuOnRequestAdapterCompleted'])(a0, a1, a2, a3);
+var _emwgpuOnRequestDeviceCompleted = (a0, a1, a2, a3) => (_emwgpuOnRequestDeviceCompleted = wasmExports['emwgpuOnRequestDeviceCompleted'])(a0, a1, a2, a3);
+var _emwgpuOnWorkDoneCompleted = (a0, a1) => (_emwgpuOnWorkDoneCompleted = wasmExports['emwgpuOnWorkDoneCompleted'])(a0, a1);
+var _emwgpuOnUncapturedError = (a0, a1, a2) => (_emwgpuOnUncapturedError = wasmExports['emwgpuOnUncapturedError'])(a0, a1, a2);
 var ___funcs_on_exit = () => (___funcs_on_exit = wasmExports['__funcs_on_exit'])();
 var _emscripten_builtin_memalign = (a0, a1) => (_emscripten_builtin_memalign = wasmExports['emscripten_builtin_memalign'])(a0, a1);
+var _memalign = (a0, a1) => (_memalign = wasmExports['memalign'])(a0, a1);
+var ___trap = () => (___trap = wasmExports['__trap'])();
 var stackSave = () => (stackSave = wasmExports['stackSave'])();
 var stackRestore = (a0) => (stackRestore = wasmExports['stackRestore'])(a0);
 var stackAlloc = (a0) => (stackAlloc = wasmExports['stackAlloc'])(a0);
-var ___start_em_js = Module['___start_em_js'] = 12035919;
-var ___stop_em_js = Module['___stop_em_js'] = 12038938;
+var ___start_em_js = Module['___start_em_js'] = 15238220;
+var ___stop_em_js = Module['___stop_em_js'] = 15241239;
 
 // include: postamble.js
 // === Auto-generated postamble setup entry stuff ===
@@ -15314,7 +17262,7 @@ run();
 
 // end include: postamble.js
 
-// include: C:\Users\Maxine\.nuget\packages\2dog.browser-wasm.release\4.7.2.24\godot-web\libgodot\post_js\patch_em_gl.js
+// include: C:\Users\Maxine\.nuget\packages\2dog.browser-wasm.release.net10\4.8.0.225\godot-web\libgodot\post_js\patch_em_gl.js
 /**************************************************************************/
 /*  patch_em_gl.js                                                        */
 /**************************************************************************/
@@ -15364,5 +17312,5 @@ addOnPostRun(function () {
 		return source;
 	};
 });
-// end include: C:\Users\Maxine\.nuget\packages\2dog.browser-wasm.release\4.7.2.24\godot-web\libgodot\post_js\patch_em_gl.js
+// end include: C:\Users\Maxine\.nuget\packages\2dog.browser-wasm.release.net10\4.8.0.225\godot-web\libgodot\post_js\patch_em_gl.js
 

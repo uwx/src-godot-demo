@@ -203,10 +203,19 @@
             printErr: function (text) { console.error(text); },
 
             onRuntimeInitialized: function () {
-                // Reached after preRun, just before main starts. The module's
-                // own frame loop owns the tab from here; the overlay is cleared
-                // on the first frame so it does not sit over a running engine.
-                requestAnimationFrame(function () { statusOverlay.hidden = true; });
+                // Reached after preRun, just before main starts. The game keeps
+                // the overlay up until StartupGate has finished the first road
+                // build, the initial terrain LOD meshes, and a few rendered
+                // frames (so first-use WebGPU pipelines compile behind it).
+                var started = performance.now();
+                function waitForGame() {
+                    if (window.__skylineReady || performance.now() - started > 60000) {
+                        statusOverlay.hidden = true;
+                        return;
+                    }
+                    requestAnimationFrame(waitForGame);
+                }
+                requestAnimationFrame(waitForGame);
             },
         };
 

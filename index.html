@@ -73,7 +73,72 @@
         var statusOverlay = document.getElementById('status');
         var statusProgress = document.getElementById('status-progress');
         var statusNotice = document.getElementById('status-notice');
-
+        var WEBGPU_ARGS = ['--main-pack', '/godot.pck', '--rendering-driver', 'webgpu', '--rendering-method', 'forward_plus'];
+        var FALLBACK_ARGS = ['--main-pack', '/godot.pck', '--rendering-driver', 'opengl3', '--rendering-method', 'gl_compatibility'];
+ 
+        // Matches the standard 2dog web shell: request every optional feature and
+        // limit the adapter offers, and attach the adapter info Godot reads from
+        // the preinitialized device.
+        function requestWebGPUDevice() {
+            if (typeof navigator === 'undefined' || !navigator.gpu) {
+                return Promise.reject(new Error('WebGPU is not supported in this browser.'));
+            }
+            return navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then(function (adapter) {
+                if (!adapter) {
+                    return Promise.reject(new Error('WebGPU adapter not found.'));
+                }
+                var desc = { requiredFeatures: [] };
+                var optionalFeatures = [
+                    'depth32float-stencil8',
+                    'float32-filterable',
+                    'float32-blendable',
+                    'texture-formats-tier1',
+                    'texture-formats-tier2',
+                    'rg11b10ufloat-renderable',
+                    'clip-distances',
+                    'dual-source-blending',
+                    'indirect-first-instance',
+                    'texture-compression-bc',
+                    'texture-compression-etc2',
+                    'texture-compression-astc',
+                ];
+                desc.requiredFeatures = optionalFeatures.filter(function (feature) {
+                    return adapter.features.has(feature);
+                });
+                var limits = {};
+                for (var key in adapter.limits) {
+                    if (adapter.limits[key] !== undefined) {
+                        limits[key] = adapter.limits[key];
+                    }
+                }
+                desc.requiredLimits = limits;
+                return adapter.requestDevice(desc).then(function (device) {
+                    var adapterInfo = adapter.info || {};
+                    device.godotAdapterInfo = adapterInfo;
+                    var parts = [adapterInfo.vendor, adapterInfo.architecture, adapterInfo.device, adapterInfo.description].filter(Boolean);
+                    if (adapter.isFallbackAdapter || adapterInfo.isFallbackAdapter) {
+                        parts.push('fallback');
+                    }
+                    console.info('[Godot] WebGPU adapter: ' + (parts.length ? parts.join(' / ') : 'unknown'));
+                    device.lost.then(function (info) {
+                        console.error('[Godot] WebGPU device lost (reason: ' + (info.reason || 'unknown') + '): ' + (info.message || ''));
+                    });
+                    if (typeof device.addEventListener === 'function') {
+                        device.addEventListener('uncapturederror', function (event) {
+                            var err = event.error;
+                            console.error('[Godot] WebGPU uncaptured error: ' + ((err && err.constructor && err.constructor.name) || 'UnknownError') + ': ' + ((err && err.message) || String(err)));
+                        });
+                    }
+                    window.addEventListener('pagehide', function () {
+                        if (typeof device.destroy === 'function') {
+                            device.destroy();
+                        }
+                    }, { once: true });
+                    return device;
+                });
+            });
+        }
+ 
         function fail(err) {
             console.error(err);
             statusNotice.textContent = (err && err.message) ? err.message : String(err);
@@ -83,7 +148,8 @@
 
         var Module = {
             // --main-pack takes a path inside the virtual filesystem, which is
-            // what preRun below writes.
+            // what preRun below writes. boot() below adds the rendering driver
+            // arguments after the WebGPU device request settles.
             arguments: ['--main-pack', '/godot.pck'],
 
             locateFile: function (path) {
@@ -148,8 +214,38 @@
             fail(event.error || event.message);
         });
     </script>
-    <!-- Classic script: it reads the Module object above at load time, so it
-         must not be deferred or reordered ahead of it. -->
-    <script async src="SkylineRacingConcept.web.aot.js"></script>
+    <script>
+        // The runtime reads Module.arguments and Module.preinitializedWebGPUDevice
+        // when it starts, so request the device first and only then load it. If
+        // WebGPU is missing or the device request fails, start with the
+        // Compatibility renderer instead of failing the page.
+        (async function boot() {
+            var device = null;
+            if (typeof navigator !== 'undefined' && navigator.gpu) {
+                try {
+                    device = await requestWebGPUDevice();
+                    console.info('[Skyline] WebGPU device ready; starting Forward+.');
+                } catch (err) {
+                    console.warn('[Skyline] WebGPU unavailable; falling back to WebGL 2 Compatibility.', err);
+                }
+            } else {
+                console.warn('[Skyline] WebGPU is not supported in this browser; using WebGL 2 Compatibility.');
+            }
+
+            if (device) {
+                Module.preinitializedWebGPUDevice = device;
+                Module.arguments = WEBGPU_ARGS;
+            } else {
+                Module.arguments = FALLBACK_ARGS;
+            }
+
+            var script = document.createElement('script');
+            script.src = 'SkylineRacingConcept.web.aot.js';
+            script.onerror = function () {
+                fail(new Error('SkylineRacingConcept.web.aot.js failed to load'));
+            };
+            document.body.appendChild(script);
+        })();
+    </script>
 </body>
 </html>

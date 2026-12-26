@@ -8981,8 +8981,6 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   				closed = GodotAudio.driver.close();
   				GodotAudio.driver = null; // 2dog: the next engine lifetime creates its own.
   			}
-  			GodotAudio.audioPositionWorkletPromise = null;
-  			GodotAudio.audioPositionWorkletNodes = [];
   			closed.then(function () {
   				return ctx.close();
   			}).then(function () {
@@ -10827,6 +10825,8 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   
   
   
+  
+  
   var GodotDylink = {
   libs:[null],
   lastError:"",
@@ -10856,7 +10856,7 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   				offset += len;
   				return UTF8ArrayToString(bytes, offset - len, len);
   			};
-  			const meta = { memorySize: 0, memoryAlign: 0, tableSize: 0, needed: [], weak: new Set(), tls: new Set() };
+  			const meta = { memorySize: 0, memoryAlign: 0, tableSize: 0, tableAlign: 0, needed: [], weak: new Set(), tls: new Set() };
   			while (offset < bytes.length) {
   				const type = bytes[offset++];
   				const size = leb();
@@ -10865,6 +10865,7 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   					meta.memorySize = leb();
   					meta.memoryAlign = leb();
   					meta.tableSize = leb();
+  					meta.tableAlign = leb();
   				} else if (type === 2) { // 2dog: WASM_DYLINK_NEEDED
   					for (let n = leb(); n > 0; n--) {
   						meta.needed.push(str());
@@ -10964,8 +10965,19 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   			if (meta.tls.size > 0) {
   				throw new Error('thread-local exports are not supported (avoid exported thread_local variables)');
   			}
+  			// 2dog: libraries are named by full path; NEEDED entries are usually file names. Prefer the dependent's
+  			// directory, then an exact name or path, then a unique file name; same-named libraries elsewhere are ambiguous.
+  			const dir = name.slice(0, name.lastIndexOf('/') + 1);
   			const needed = meta.needed.map((lib) => {
-  				const found = GodotDylink.libs.find((l) => l && l.name === lib);
+  				const loaded = GodotDylink.libs.filter((l) => l);
+  				let found = loaded.find((l) => l.name === dir + lib) || loaded.find((l) => l.name === lib);
+  				if (!found) {
+  					const matches = loaded.filter((l) => l.name.split('/').pop() === lib);
+  					if (matches.length > 1) {
+  						throw new Error(`needs '${lib}', which is ambiguous: ${matches.map((l) => l.name).join(', ')}`);
+  					}
+  					found = matches[0];
+  				}
   				if (!found) {
   					throw new Error(`needs '${lib}', which is not loaded (list it under [dependencies])`);
   				}
@@ -10982,6 +10994,7 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   
   			const layout = shared && shared.layout;
   			const memAlign = 2 ** meta.memoryAlign;
+  			const tableAlign = 2 ** meta.tableAlign;
   			let memoryBase = 0;
   			if (layout) {
   				// 2dog: the first loader allocated the data in shared memory; its start function initialized it once.
@@ -11004,6 +11017,7 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   				} else {
   					// 2dog: the loader has every earlier library, so the next free slot follows the last of them.
   					tableBase = GodotDylink.libs.reduce((next, l) => (l ? Math.max(next, l.layout.tableBase + l.layout.tableSize) : next), 1);
+  					tableBase = Math.ceil(tableBase / tableAlign) * tableAlign;
   				}
   				slots = GodotDylink.sharedSlots(module, tableBase + meta.tableSize);
   				tableSize += slots.size;
@@ -11017,8 +11031,8 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   					}
   				}
   			} else if (meta.tableSize) {
-  				tableBase = wasmTable.length;
-  				wasmTable.grow(meta.tableSize);
+  				tableBase = Math.ceil(wasmTable.length / tableAlign) * tableAlign;
+  				wasmTable.grow(tableBase + meta.tableSize - wasmTable.length);
   			}
   
   			let exports = null;
@@ -11715,6 +11729,20 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   		}
   		GodotConfig.on_terminate_pid(p_pid);
   		return 0;
+  	}
+
+  function _godot_js_os_processor_name_get(p_ptr, p_ptr_max) {
+  		// Browsers hide the CPU model, so report the JavaScript/Wasm engine. iOS browsers all embed WebKit.
+  		const ua = navigator.userAgent;
+  		let name = 'browser';
+  		if (ua.indexOf('Firefox/') !== -1) {
+  			name = 'SpiderMonkey';
+  		} else if (ua.indexOf('Chrome/') !== -1 || ua.indexOf('Chromium/') !== -1) {
+  			name = 'V8';
+  		} else if (ua.indexOf('AppleWebKit/') !== -1) {
+  			name = 'JavaScriptCore';
+  		}
+  		GodotRuntime.stringToHeap(name, p_ptr, p_ptr_max);
   	}
 
   function _godot_js_os_request_quit_cb(p_callback) {
@@ -12830,12 +12858,15 @@ var UTF8Decoder = globalThis.TextDecoder && new TextDecoder();
   			}
   		},
   monkeyPatchRequestAnimationFrame:(enable) => {
-  			if (GodotWebXR.orig_requestAnimationFrame === null) {
-  				GodotWebXR.orig_requestAnimationFrame = GodotWebXRMainLoop.raf.requestAnimationFrame;
+  			if (enable) {
+  				if (GodotWebXR.orig_requestAnimationFrame === null) {
+  					GodotWebXR.orig_requestAnimationFrame = GodotWebXRMainLoop.raf.requestAnimationFrame;
+  				}
+  				GodotWebXRMainLoop.raf.requestAnimationFrame = GodotWebXR.requestAnimationFrame;
+  			} else if (GodotWebXR.orig_requestAnimationFrame !== null) {
+  				GodotWebXRMainLoop.raf.requestAnimationFrame = GodotWebXR.orig_requestAnimationFrame;
+  				GodotWebXR.orig_requestAnimationFrame = null;
   			}
-  			GodotWebXRMainLoop.raf.requestAnimationFrame = enable
-  				? GodotWebXR.requestAnimationFrame
-  				: GodotWebXR.orig_requestAnimationFrame;
   		},
   reset:() => {
   			if (GodotWebXR.session) {
@@ -15052,7 +15083,7 @@ GodotOS.atexit(function(resolve, reject) { GodotDisplayVK.clear(); resolve(); },
 GodotOS.atexit(function(resolve, reject) { GodotIME.clear(); resolve(); }, true);;
 if (typeof PThread !== "undefined") { const initTLS = PThread.threadInitTLS; PThread.threadInitTLS = () => { initTLS(); wasmExports["godot_web_sync_side_modules"](); }; };
 GodotJSWrapper.proxies = new Map();;
-GodotOS.atexit(function(resolve, reject) { GodotWebXR.reset(); resolve(); });;
+GodotOS.atexit(function(resolve, reject) { if (GodotWebXR.session || GodotWebXR.orig_requestAnimationFrame) { GodotWebXR.reset(); } resolve(); }, true);;
 // End JS library code
 
 // include: postlibrary.js
@@ -15101,19 +15132,19 @@ if (Module['printErr']) err = Module['printErr'];
 // end include: postlibrary.js
 
 var ASM_CONSTS = {
-  15439350: ($0, $1) => { if (globalThis.webgpuDump) { globalThis.webgpuLastSpirv = Array.from(HEAPU8.subarray($0, $0 + $1)); } },  
- 15439456: () => { return typeof navigator !== "undefined" && /firefox/i.test(navigator.userAgent || "") ? 1 : 0; },  
- 15439555: () => { var d = Module['preinitializedWebGPUDevice']; if (d && !d._uncapturedPatched) { d.addEventListener( 'uncapturederror', function(e) { console.error('[Godot-WebGPU] uncaptured error: ' + e.error.constructor.name + ' | ' + e.error.message); }); d._uncapturedPatched = true; } if (d && d.lost && !d._lostPatched) { d.lost.then(function(info) { console.error('[Godot-WebGPU] DEVICE LOST: reason=' + info.reason + ' | ' + info.message); }); d._lostPatched = true; } },  
- 15440019: () => { return Module['preinitializedWebGPUDevice'].features.has('float32-filterable') ? 1 : 0; },  
- 15440111: () => { return Module['preinitializedWebGPUDevice'].features.has('float32-blendable') ? 1 : 0; },  
- 15440202: () => { var d = Module['preinitializedWebGPUDevice']; return (d && d.features && d.features.has('texture-formats-tier1')) ? 1 : 0; },  
- 15440329: () => { return Module['preinitializedWebGPUDevice'].features.has('texture-formats-tier2') ? 1 : 0; },  
- 15440424: () => { return navigator.gpu.wgslLanguageFeatures.has('readonly_and_readwrite_storage_textures') ? 1 : 0; },  
- 15440526: ($0) => { var d = Module["preinitializedWebGPUDevice"]; if (!d) { return 0; } return WebGPU["importJsDevice"](d, $0); },  
- 15440638: () => { var info = Module["preinitializedWebGPUDevice"]["godotAdapterInfo"] || {}; var parts = []; for (var v of [info.vendor, info.description, info.architecture, info.device]) { if (v && parts.indexOf(v) === -1) parts.push(v); } if (info.isFallbackAdapter) parts.push("fallback"); return stringToNewUTF8(parts.join(" ") || "WebGPU Device"); },  
- 15440977: () => { var vendor = (Module['preinitializedWebGPUDevice']['godotAdapterInfo'] || {}).vendor || ''; vendor = vendor.toLowerCase(); if (vendor.includes('nvidia')) return 0x10de; if (vendor.includes('amd') || vendor.startsWith('ati')) return 0x1002; if (vendor.includes('intel')) return 0x8086; if (vendor.includes('apple')) return 0x106b; if (vendor.includes('qualcomm')) return 0x5143; if (vendor.includes('arm')) return 0x13b5; return 0; },  
- 15441412: () => { return navigator.gpu.getPreferredCanvasFormat() === 'rgba8unorm'; },  
- 15441482: ($0) => { dispatchEvent(new CustomEvent('2dog:frame', { detail : $0 })); }
+  15596598: ($0, $1) => { if (globalThis.webgpuDump) { globalThis.webgpuLastSpirv = Array.from(HEAPU8.subarray($0, $0 + $1)); } },  
+ 15596704: () => { return typeof navigator !== "undefined" && /firefox/i.test(navigator.userAgent || "") ? 1 : 0; },  
+ 15596803: () => { var d = Module['preinitializedWebGPUDevice']; if (d && !d._uncapturedPatched) { d.addEventListener( 'uncapturederror', function(e) { console.error('[Godot-WebGPU] uncaptured error: ' + e.error.constructor.name + ' | ' + e.error.message); }); d._uncapturedPatched = true; } if (d && d.lost && !d._lostPatched) { d.lost.then(function(info) { console.error('[Godot-WebGPU] DEVICE LOST: reason=' + info.reason + ' | ' + info.message); }); d._lostPatched = true; } },  
+ 15597267: () => { return Module['preinitializedWebGPUDevice'].features.has('float32-filterable') ? 1 : 0; },  
+ 15597359: () => { return Module['preinitializedWebGPUDevice'].features.has('float32-blendable') ? 1 : 0; },  
+ 15597450: () => { var d = Module['preinitializedWebGPUDevice']; return (d && d.features && d.features.has('texture-formats-tier1')) ? 1 : 0; },  
+ 15597577: () => { return Module['preinitializedWebGPUDevice'].features.has('texture-formats-tier2') ? 1 : 0; },  
+ 15597672: () => { return navigator.gpu.wgslLanguageFeatures.has('readonly_and_readwrite_storage_textures') ? 1 : 0; },  
+ 15597774: ($0) => { var d = Module["preinitializedWebGPUDevice"]; if (!d) { return 0; } return WebGPU.importJsDevice(d, $0); },  
+ 15597883: () => { var info = Module["preinitializedWebGPUDevice"]["godotAdapterInfo"] || {}; var parts = []; for (var v of [info.vendor, info.description, info.architecture, info.device]) { if (v && parts.indexOf(v) === -1) parts.push(v); } if (info.isFallbackAdapter) parts.push("fallback"); return stringToNewUTF8(parts.join(" ") || "WebGPU Device"); },  
+ 15598222: () => { var vendor = (Module['preinitializedWebGPUDevice']['godotAdapterInfo'] || {}).vendor || ""; vendor = vendor.toLowerCase(); if (vendor.includes('nvidia')) return 0x10de; if (vendor.includes('amd') || vendor.startsWith('ati')) return 0x1002; if (vendor.includes('intel')) return 0x8086; if (vendor.includes('apple')) return 0x106b; if (vendor.includes('qualcomm')) return 0x5143; if (vendor.includes('arm')) return 0x13b5; return 0; },  
+ 15598657: () => { return navigator.gpu.getPreferredCanvasFormat() === 'rgba8unorm'; },  
+ 15598727: ($0) => { dispatchEvent(new CustomEvent('2dog:frame', { detail : $0 })); }
 };
 function RhpBrowserThreadStackTrace(pShadowStack,operation,handle,pBuffer,allFramesAsJS) { const OPERATION_CAPTURE = 0; const OPERATION_COPY = 1; const OPERATION_RELEASE = 2; const traces = Module.RhpBrowserThreadStackTraces || (Module.RhpBrowserThreadStackTraces = new Map()); if (operation === OPERATION_RELEASE) { traces.delete(handle); return 0; } const POINTER_SIZE = 4; const POINTER_LOG2 = 2; const WASM_FUNCTION_TEXT = "wasm-function["; const WASM_OFFSET_TEXT = "]:0x"; const isMeasurementPhase = operation === OPERATION_CAPTURE; let jsStackTrace; if (isMeasurementPhase) { jsStackTrace = new Error().stack; if (typeof jsStackTrace !== "string") jsStackTrace = ""; } else { jsStackTrace = traces.get(handle); if (jsStackTrace === undefined) jsStackTrace = ""; traces.delete(handle); } let pOutputBuffer = isMeasurementPhase ? 0 : pBuffer; let actualBufferLength = 0; let callerModuleId = ""; for (let currentIndex = 0, currentFrameEndIndex; currentIndex < jsStackTrace.length; currentIndex = currentFrameEndIndex + 1) { currentFrameEndIndex = jsStackTrace.indexOf('\n', currentIndex); if (currentFrameEndIndex < 0) currentFrameEndIndex = jsStackTrace.length; const currentFrame = jsStackTrace.slice(currentIndex, currentFrameEndIndex); let wasmFuncStartIndex = currentFrame.indexOf(WASM_FUNCTION_TEXT); if (wasmFuncStartIndex < 0 && actualBufferLength === 0) continue; if (wasmFuncStartIndex >= 0 && currentFrame.endsWith(callerModuleId, wasmFuncStartIndex) && !allFramesAsJS) { if (actualBufferLength === 0) { let idIndex = currentFrame.lastIndexOf('//', wasmFuncStartIndex); if (idIndex < 0) idIndex = 0; callerModuleId = currentFrame.slice(idIndex, wasmFuncStartIndex); } if (!isMeasurementPhase) { let wasmFunctionIndex = 0; let wasmFunctionOffset = 0; wasmFuncStartIndex += WASM_FUNCTION_TEXT.length; let wasmFuncEndIndex = currentFrame.indexOf(']', wasmFuncStartIndex); if (wasmFuncEndIndex >= 0) { wasmFunctionIndex = parseInt(currentFrame.slice(wasmFuncStartIndex, wasmFuncEndIndex), 10) + 2; if (!isNaN(wasmFunctionIndex) && currentFrame.startsWith(WASM_OFFSET_TEXT, wasmFuncEndIndex)) { wasmFunctionOffset = parseInt(currentFrame.slice(wasmFuncEndIndex + WASM_OFFSET_TEXT.length), 16); } } HEAP32[pOutputBuffer >>> 2] = wasmFunctionIndex; pOutputBuffer += POINTER_SIZE; HEAP32[pOutputBuffer >>> 2] = wasmFunctionOffset; pOutputBuffer += POINTER_SIZE; } actualBufferLength += 2; } else { const lengthInChunks = (2 * currentFrame.length + (POINTER_SIZE - 1)) >> POINTER_LOG2; if (!isMeasurementPhase) { HEAP32[pOutputBuffer >>> 2] = -currentFrame.length; pOutputBuffer += POINTER_SIZE; for (let i = 0; i < currentFrame.length; i++) { HEAP16[(pOutputBuffer >>> 1) + i] = currentFrame.charCodeAt(i); } pOutputBuffer += lengthInChunks * POINTER_SIZE; } actualBufferLength += 1 + lengthInChunks; } } if (!isMeasurementPhase) return 0; let newHandle = Module.RhpBrowserThreadStackTraceNextHandle || 1; while (traces.has(newHandle)) newHandle = newHandle >= 0x7FFFFFFF ? 1 : newHandle + 1; Module.RhpBrowserThreadStackTraceNextHandle = newHandle >= 0x7FFFFFFF ? 1 : newHandle + 1; traces.set(newHandle, jsStackTrace); HEAP32[pBuffer >>> 2] = actualBufferLength; return newHandle; }
 function RhpInitializeStackTraceIpMap(pEntries,count) { const POINTER_SIZE = 4; for (let i = 0; i < count; i++) { const fptr = HEAP32[pEntries >>> 2]; const func = wasmTable.get(fptr); let wasmFuncIndex = parseInt(func.name) + 2; if (isNaN(wasmFuncIndex)) wasmFuncIndex = 0; pEntries += POINTER_SIZE; HEAP32[pEntries >>> 2] = wasmFuncIndex; pEntries += POINTER_SIZE; } }
@@ -15824,6 +15855,8 @@ var wasmImports = {
   /** @export */
   godot_js_os_kill: _godot_js_os_kill,
   /** @export */
+  godot_js_os_processor_name_get: _godot_js_os_processor_name_get,
+  /** @export */
   godot_js_os_request_quit_cb: _godot_js_os_request_quit_cb,
   /** @export */
   godot_js_os_shell_open: _godot_js_os_shell_open,
@@ -16161,7 +16194,7 @@ createWasm().then(() => run());
 
 // end include: postamble.js
 
-// include: C:/Users/Maxine/.nuget/packages/2dog.browser-wasm.release.net11/4.8.0.225/godot-web-net11/libgodot/post_js/patch_em_gl.js
+// include: C:/Users/Maxine/.nuget/packages/2dog.browser-wasm.release.net11/4.8.0.250/godot-web-net11/libgodot/post_js/patch_em_gl.js
 /**************************************************************************/
 /*  patch_em_gl.js                                                        */
 /**************************************************************************/
@@ -16211,5 +16244,5 @@ addOnPostRun(function () {
 		return source;
 	};
 });
-// end include: C:/Users/Maxine/.nuget/packages/2dog.browser-wasm.release.net11/4.8.0.225/godot-web-net11/libgodot/post_js/patch_em_gl.js
+// end include: C:/Users/Maxine/.nuget/packages/2dog.browser-wasm.release.net11/4.8.0.250/godot-web-net11/libgodot/post_js/patch_em_gl.js
 

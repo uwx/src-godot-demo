@@ -1,0 +1,130 @@
+name: Build and deploy to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of the game project to build
+        default: master
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # The AOT host references the win-x64 compiler and emscripten packs.
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+      BLENDER_VERSION: 5.2.3
+    defaults:
+      run:
+        shell: pwsh
+        # Its global.json selects the SDK that has the wasm-tools workload.
+        working-directory: SkylineRacingConcept.web
+    steps:
+      # Submodules stay off: one of them is this repository, mounted at the build output directory.
+      - name: Checkout game project
+        uses: actions/checkout@v4
+        with:
+          repository: MerNeith-Heavy-Industries/SkylineRacingConceptGodot
+          ref: ${{ inputs.ref }}
+          # Fine-grained token with read-only Contents access to the game project. The organization disables deploy keys.
+          token: ${{ secrets.GAME_REPO_TOKEN }}
+          persist-credentials: false
+
+      - name: Checkout MSDFGen submodule
+        working-directory: .
+        run: git submodule update --init --depth 1 external/Remora.MSDFGen
+
+      # Nightly compiler builds from https://github.com/GerardSmit/runtimelab. GitHub Packages needs a token even for
+      # public packages. The game's nuget.config reads them from %TEMP%/ghfeed.
+      - name: Download NativeAOT-LLVM packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = ([xml](Get-Content SkylineRacingConcept.web.aot.csproj)).SelectSingleNode(
+            "//PackageReference[@Include='Microsoft.DotNet.ILCompiler.LLVM']").Version
+          $feed = New-Item -ItemType Directory -Force "$env:TEMP/ghfeed"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          foreach ($prefix in '', 'runtime.win-x64.', 'runtime.browser-wasm.') {
+            $id = "${prefix}Microsoft.DotNet.ILCompiler.LLVM".ToLowerInvariant()
+            $file = "$id.$version.nupkg"
+            Invoke-WebRequest "https://nuget.pkg.github.com/GerardSmit/download/$id/$version/$file" -Headers $headers -OutFile "$feed/$file"
+          }
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.100
+
+      - name: Install wasm-tools
+        run: dotnet workload install wasm-tools --version 11.0.101.2
+
+      # Godot converts the project's .blend scenes through Blender, found by the path in its editor settings.
+      - name: Install Blender
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $name = "blender-$env:BLENDER_VERSION-windows-x64"
+          $url = "https://download.blender.org/release/Blender$($env:BLENDER_VERSION -replace '\.\d+$')"
+          Invoke-WebRequest "$url/$name.zip" -OutFile "$name.zip"
+          Invoke-WebRequest "$url/blender-$env:BLENDER_VERSION.sha256" -OutFile blender.sha256
+          $expected = ((Select-String -Path blender.sha256 -SimpleMatch "$name.zip").Line -split '\s+')[0]
+          if ((Get-FileHash "$name.zip").Hash -ne $expected) { throw 'Blender checksum mismatch' }
+          # Git's tar, which may come first on PATH, cannot read zip files.
+          & "$env:SystemRoot/System32/tar.exe" -xf "$name.zip"
+          if ($LASTEXITCODE) { throw 'Blender extraction failed' }
+          $blender = "$PWD/$name/blender.exe" -replace '\\', '/'
+          New-Item -ItemType Directory -Force "$env:APPDATA/Godot" | Out-Null
+          @(
+            '[gd_resource type="EditorSettings" format=3]'
+            ''
+            '[resource]'
+            "filesystem/import/blender/blender_path = `"$blender`""
+          ) | Set-Content "$env:APPDATA/Godot/editor_settings-4.8.tres"
+
+      # The asset import runs the project's C# import plugins from the Debug assembly, absent in a fresh clone.
+      - name: Build editor assembly
+        run: dotnet build ../SkylineRacingConcept.csproj -c Debug
+
+      - name: Publish web build
+        run: dotnet publish SkylineRacingConcept.web.aot.csproj -c Release
+
+      - name: Check bundle
+        run: |
+          $files = 'index.html', 'godot.pck', 'SkylineRacingConcept.web.aot.js', 'SkylineRacingConcept.web.aot.wasm'
+          $missing = $files | Where-Object { -not (Test-Path "AotBundle/$_") }
+          if ($missing) { throw "Missing from bundle: $($missing -join ', ')" }
+          # A failed .blend conversion does not fail the publish.
+          $failed = Get-ChildItem ../Meshes -Recurse -Filter *.blend.import | Select-String -SimpleMatch 'valid=false'
+          if ($failed) { throw "Blender import failed: $($failed.Path -join ', ')" }
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: SkylineRacingConcept.web/AotBundle
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

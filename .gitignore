@@ -1,0 +1,4 @@
+# Local publishes write the web build here. The Pages workflow builds its own copy.
+/*
+!/.github/
+!/.gitignore
